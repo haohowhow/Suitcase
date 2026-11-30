@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows)](#系统要求)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri)](https://v2.tauri.app/)
 
-[English](README.en.md) · [下载安装包](https://github.com/haohowhow/Suitcase/releases) · [构建指南](docs/BUILDING.md) · [架构说明](docs/ARCHITECTURE.md) · [更新日志](CHANGELOG.md)
+[English](README.en.md) · [下载安装包](https://github.com/haohowhow/Suitcase/releases) · [构建指南](docs/BUILDING.md) · [架构说明](docs/ARCHITECTURE.md) · [快捷键](docs/SHORTCUTS.md) · [更新日志](CHANGELOG.md)
 
 </div>
 
@@ -32,6 +32,7 @@
     - [从源码构建](#从源码构建)
   - [从源码构建](#从源码构建-1)
   - [常用命令](#常用命令)
+  - [快捷键](#快捷键)
   - [架构与安全边界](#架构与安全边界)
   - [数据存储](#数据存储)
   - [路线图](#路线图)
@@ -62,7 +63,8 @@ Suitcase 是一个第三方、Windows 优先、面向原生文件管理器体验
   - 识别账户中已连接的 Koofr、Google Drive、OneDrive、Dropbox 等存储。
   - 支持新建文件夹、上传、下载、重命名、移动、复制、删除及从回收站恢复。
   - `Ctrl+K` 查询 Koofr 账户的搜索索引，可按位置、文件类型、大小和修改日期筛选，直接预览、下载或定位到结果所在目录。
-  - 右键打开文件、文件夹或空白处的菜单。使用 `Alt+←/→` 或鼠标侧键浏览历史，`Ctrl+X/C/V` 在应用内跨目录剪切、复制或粘贴，空格预览选中的文件。点击当前路径或按 `Ctrl+L` 可直接输入路径。
+  - 右键打开文件、文件夹或空白处的菜单（并显示快捷键提示）。支持方向键 / `Home` / `End` 移动与扩展选择、`Alt+←/→` 或鼠标侧键浏览历史、`Alt+↑` / `Backspace` 返回上级、`Ctrl+X/C/V` 在应用内跨目录剪切、复制或粘贴、`Ctrl+Shift+N` 新建文件夹、`Ctrl+U` / `Ctrl+Shift+U` 上传文件或文件夹、`Ctrl+D` 下载、`F2` 重命名、`Alt+Enter` 查看属性、空格快速预览，以及 `Ctrl+L` 直接输入路径。
+  - 在应用内可随时按 `Ctrl+/`、`?`、点击侧栏底部快捷键按钮或进入「设置 → 快捷键」查看并搜索完整快捷键列表；详见 [快捷键说明](docs/SHORTCUTS.md)。
   - 分享链接：查询、创建、撤销下载链接与接收文件链接，撤销操作需要二次确认。
 
 - **文件工具**
@@ -190,6 +192,22 @@ npm run build:installer      # 显式生成 NSIS 安装包
 | `npm run check` | 完整验证：lint + 测试 + 前端构建 + Rust fmt + clippy + Rust 测试 |
 | `npm run clean` | 清理构建产物，保留 `node_modules/` |
 | `npm run clean:all` | 清理构建产物与 `node_modules/`（之后需重新执行 `npm ci`） |
+
+## 快捷键
+
+应用内提供可搜索的快捷键说明页（按 `Ctrl+/`、`?`，或从侧栏底部按钮 /「设置 → 快捷键」打开）。以下为常用按键速览，完整说明见 [docs/SHORTCUTS.md](docs/SHORTCUTS.md)：
+
+| 快捷键 | 操作 | 说明 |
+| --- | --- | --- |
+| `Ctrl+/` / `?` | 快捷键说明 | 打开或关闭应用内快捷键说明窗口 |
+| `Ctrl+K` / `Ctrl+F` | 云端搜索 / 筛选 | `Ctrl+K` 打开云端搜索；`Ctrl+F` 聚焦当前筛选框或搜索 |
+| `Ctrl+1` – `Ctrl+8` | 切换视图 | 快速切换文件、最近、共享、回收站、同步、保险箱、文件工具、存储位置 |
+| `Ctrl+J` / `Ctrl+,` | 传输面板 / 设置 | 打开或收起传输面板 / 打开或关闭设置 |
+| `F5` / `Ctrl+R` | 刷新 | 刷新当前页面 |
+| `↑` / `↓` / `Home` / `End` | 移动与多选 | 选中或配合 `Shift` 扩展选择；`Ctrl+A` 全选，`Esc` 清除 |
+| `Enter` / `空格` | 打开 / 快速预览 | 打开文件夹，或快速预览支持的文件 |
+| `Ctrl+Shift+N` / `Ctrl+U` / `Ctrl+D` | 新建 / 上传 / 下载 | 新建文件夹、上传文件（`Ctrl+Shift+U` 上传文件夹）、下载所选项目 |
+| `F2` / `Delete` / `Alt+Enter` | 重命名 / 删除 / 属性 | 常见文件管理操作；`Ctrl+X/C/V` 剪切、复制与粘贴 |
 
 ## 架构与安全边界
 

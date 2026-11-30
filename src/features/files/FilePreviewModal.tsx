@@ -15,6 +15,7 @@ import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useLatestRef } from '../../hooks/useLatestRef'
 import { koofr } from '../../services/koofr'
+import { isEditableTarget, isInteractiveElement, isPrimaryMod } from '../../shortcuts'
 import type { FilePreviewInfo, PreviewTextResult } from '../../types/backend'
 import { formatBytes } from '../../utils/format'
 
@@ -146,6 +147,8 @@ export function FilePreviewModal({
   const dialogRef = useRef<HTMLDialogElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const onCloseRef = useLatestRef(onClose)
+  const onDownloadRef = useLatestRef(onDownload)
+  const previewKindRef = useLatestRef(previewInfo.kind)
   const titleId = useId()
 
   useEffect(() => {
@@ -160,6 +163,31 @@ export function FilePreviewModal({
       // App owns the session. StrictMode's mount probe must not close it.
     }
   }, [])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      if (isPrimaryMod(event) && !event.shiftKey && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        onDownloadRef.current()
+        return
+      }
+      const kind = previewKindRef.current
+      if (
+        event.code === 'Space'
+        && !event.ctrlKey
+        && !event.metaKey
+        && !event.altKey
+        && (kind === 'image' || kind === 'pdf')
+        && !isInteractiveElement(event.target)
+      ) {
+        event.preventDefault()
+        if (!event.repeat) onCloseRef.current()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [onCloseRef, onDownloadRef, previewKindRef])
 
   return (
     <dialog
@@ -181,7 +209,7 @@ export function FilePreviewModal({
             <span>{formatBytes(previewInfo.fileSize)}</span>
           </div>
           <div className="file-preview-header-actions">
-            <button type="button" className="secondary-button" onClick={onDownload}>
+            <button type="button" className="secondary-button" title="下载 (Ctrl+S)" onClick={onDownload}>
               <ArrowDownToLine size={16} />下载
             </button>
             <button ref={closeButtonRef} className="icon-button file-preview-close" type="button" aria-label="关闭" onClick={onClose}>
@@ -317,17 +345,44 @@ function PdfPreview({ info, onError }: { info: FilePreviewInfo; onError: () => v
     setScale(Math.max(0.25, Math.min(4, (viewportRef.current.clientWidth - 32) / natural.width)))
   }, [document, page])
 
+  const pdfShortcutState = useLatestRef({ document, fitWidth })
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isEditableTarget(event.target) || event.altKey) return
+      const s = pdfShortcutState.current
+      const noMods = !event.ctrlKey && !event.metaKey && !event.shiftKey
+      if (noMods && (event.key === 'ArrowLeft' || event.key === 'PageUp')) {
+        event.preventDefault()
+        setPage((value) => Math.max(1, value - 1))
+      } else if (noMods && (event.key === 'ArrowRight' || event.key === 'PageDown')) {
+        event.preventDefault()
+        if (s.document) setPage((value) => Math.min(s.document!.numPages, value + 1))
+      } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault()
+        setScale((value) => Math.min(4, value + 0.25))
+      } else if (event.key === '-') {
+        event.preventDefault()
+        setScale((value) => Math.max(0.25, value - 0.25))
+      } else if (event.key === '0' && !event.shiftKey) {
+        event.preventDefault()
+        void s.fitWidth()
+      }
+    }
+    window.document.addEventListener('keydown', handleKeyDown)
+    return () => window.document.removeEventListener('keydown', handleKeyDown)
+  }, [pdfShortcutState])
+
   return (
     <div className="pdf-preview">
       <div className="file-preview-toolbar">
-        <button type="button" aria-label="上一页" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}><ChevronLeft size={18} /></button>
+        <button type="button" aria-label="上一页" title="上一页 (←)" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}><ChevronLeft size={18} /></button>
         <label>第 <input aria-label="页码" type="number" min={1} max={document?.numPages ?? 1} value={page} onChange={(event) => setPage(Math.max(1, Math.min(document?.numPages ?? 1, Number(event.target.value) || 1)))} /> / {document?.numPages ?? '—'} 页</label>
-        <button type="button" aria-label="下一页" disabled={!document || page >= document.numPages} onClick={() => setPage((value) => value + 1)}><ChevronRight size={18} /></button>
+        <button type="button" aria-label="下一页" title="下一页 (→)" disabled={!document || page >= document.numPages} onClick={() => setPage((value) => value + 1)}><ChevronRight size={18} /></button>
         <i />
-        <button type="button" aria-label="缩小" onClick={() => setScale((value) => Math.max(0.25, value - 0.25))}><ZoomOut size={18} /></button>
+        <button type="button" aria-label="缩小" title="缩小 (-)" onClick={() => setScale((value) => Math.max(0.25, value - 0.25))}><ZoomOut size={18} /></button>
         <span>{Math.round(scale * 100)}%</span>
-        <button type="button" aria-label="放大" onClick={() => setScale((value) => Math.min(4, value + 0.25))}><ZoomIn size={18} /></button>
-        <button type="button" onClick={() => void fitWidth()}><Scan size={17} />适应宽度</button>
+        <button type="button" aria-label="放大" title="放大 (+)" onClick={() => setScale((value) => Math.min(4, value + 0.25))}><ZoomIn size={18} /></button>
+        <button type="button" title="适应宽度 (0)" onClick={() => void fitWidth()}><Scan size={17} />适应宽度</button>
       </div>
       <div className="pdf-preview-viewport" ref={viewportRef}>
         {loading ? <p className="file-preview-loading">正在加载预览…</p> : null}
@@ -358,6 +413,18 @@ function TextPreview({ info, onError }: { info: FilePreviewInfo; onError: () => 
     }
   }, [encoding, info.sessionId, onErrorRef])
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isEditableTarget(event.target)) return
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        setWrap((value) => !value)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
   return (
     <div className="text-preview">
       <div className="file-preview-toolbar">
@@ -368,7 +435,7 @@ function TextPreview({ info, onError }: { info: FilePreviewInfo; onError: () => 
         </label>
         <span>{result?.encoding ?? '—'}</span>
         <i />
-        <button type="button" className={wrap ? 'is-active' : ''} onClick={() => setWrap((value) => !value)}>
+        <button type="button" className={wrap ? 'is-active' : ''} title="自动换行 (Alt+Z)" onClick={() => setWrap((value) => !value)}>
           <WrapText size={17} />自动换行
         </button>
       </div>
@@ -423,15 +490,44 @@ function ImagePreview({
     }
   }, [info, onErrorRef])
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isEditableTarget(event.target) || event.altKey) return
+      const noCtrl = !event.ctrlKey && !event.metaKey
+      if (event.key === '+' || event.key === '=') {
+        event.preventDefault()
+        setFit(false)
+        setScale((value) => Math.min(5, Number((value + 0.1).toFixed(2))))
+      } else if (event.key === '-') {
+        event.preventDefault()
+        setFit(false)
+        setScale((value) => Math.max(0.1, Number((value - 0.1).toFixed(2))))
+      } else if (event.key === '0' && !event.shiftKey) {
+        event.preventDefault()
+        setFit(true)
+        setScale(1)
+      } else if (event.key === '1' && noCtrl && !event.shiftKey) {
+        event.preventDefault()
+        setFit(false)
+        setScale(1)
+      } else if (event.key.toLowerCase() === 'r' && noCtrl) {
+        event.preventDefault()
+        setRotation((value) => (value + 90) % 360)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
   return (
     <div className="image-preview">
       <div className="file-preview-toolbar">
-        <button type="button" aria-label="缩小" onClick={() => { setFit(false); setScale((value) => Math.max(0.1, value - 0.1)) }}><ZoomOut size={18} /></button>
+        <button type="button" aria-label="缩小" title="缩小 (-)" onClick={() => { setFit(false); setScale((value) => Math.max(0.1, value - 0.1)) }}><ZoomOut size={18} /></button>
         <span>{Math.round(scale * 100)}%</span>
-        <button type="button" aria-label="放大" onClick={() => { setFit(false); setScale((value) => Math.min(5, value + 0.1)) }}><ZoomIn size={18} /></button>
-        <button type="button" className={fit ? 'is-active' : ''} onClick={() => { setFit(true); setScale(1) }}><Scan size={17} />适应窗口</button>
-        <button type="button" onClick={() => { setFit(false); setScale(1) }}>实际大小</button>
-        <button type="button" onClick={() => setRotation((value) => (value + 90) % 360)}><RotateCw size={17} />旋转</button>
+        <button type="button" aria-label="放大" title="放大 (+)" onClick={() => { setFit(false); setScale((value) => Math.min(5, value + 0.1)) }}><ZoomIn size={18} /></button>
+        <button type="button" className={fit ? 'is-active' : ''} title="适应窗口 (0)" onClick={() => { setFit(true); setScale(1) }}><Scan size={17} />适应窗口</button>
+        <button type="button" title="实际大小 (1)" onClick={() => { setFit(false); setScale(1) }}>实际大小</button>
+        <button type="button" title="旋转 (R)" onClick={() => setRotation((value) => (value + 90) % 360)}><RotateCw size={17} />旋转</button>
       </div>
       <div className="image-preview-viewport">
         {url ? <img className={fit ? 'image-preview__image--fit' : ''} src={url} alt={fileName} style={{ transform: `scale(${scale}) rotate(${rotation}deg)` }} onError={onError} /> : <p className="file-preview-loading">正在加载预览…</p>}

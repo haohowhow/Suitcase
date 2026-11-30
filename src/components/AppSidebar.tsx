@@ -6,6 +6,7 @@ import {
   Folder,
   FolderSync,
   HelpCircle,
+  Keyboard,
   LockKeyhole,
   LogOut,
   Settings,
@@ -18,18 +19,18 @@ import { formatStorageMegabytes } from '../utils/format'
 
 export type NavView = 'files' | 'recent' | 'shared' | 'trash' | 'sync' | 'vault' | 'places' | 'fileTools'
 
-const fileItems: ReadonlyArray<{ readonly id: NavView; readonly label: string; readonly icon: typeof Folder }> = [
-  { id: 'files', label: '我的文件', icon: Folder },
-  { id: 'recent', label: '最近的文件', icon: Clock3 },
-  { id: 'shared', label: '共享', icon: Share2 },
-  { id: 'trash', label: '回收站', icon: Trash2 },
+const fileItems: ReadonlyArray<{ readonly id: NavView; readonly label: string; readonly icon: typeof Folder; readonly shortcut: string }> = [
+  { id: 'files', label: '我的文件', icon: Folder, shortcut: 'Ctrl+1' },
+  { id: 'recent', label: '最近的文件', icon: Clock3, shortcut: 'Ctrl+2' },
+  { id: 'shared', label: '共享', icon: Share2, shortcut: 'Ctrl+3' },
+  { id: 'trash', label: '回收站', icon: Trash2, shortcut: 'Ctrl+4' },
 ]
 
-const workspaceToolItems: ReadonlyArray<{ readonly id: NavView; readonly label: string; readonly icon: typeof FolderSync }> = [
-  { id: 'sync', label: '同步', icon: FolderSync },
-  { id: 'vault', label: '私人保险箱', icon: LockKeyhole },
-  { id: 'fileTools', label: '文件工具', icon: Wrench },
-  { id: 'places', label: '存储位置', icon: Cloud },
+const workspaceToolItems: ReadonlyArray<{ readonly id: NavView; readonly label: string; readonly icon: typeof FolderSync; readonly shortcut: string }> = [
+  { id: 'sync', label: '同步', icon: FolderSync, shortcut: 'Ctrl+5' },
+  { id: 'vault', label: '私人保险箱', icon: LockKeyhole, shortcut: 'Ctrl+6' },
+  { id: 'fileTools', label: '文件工具', icon: Wrench, shortcut: 'Ctrl+7' },
+  { id: 'places', label: '存储位置', icon: Cloud, shortcut: 'Ctrl+8' },
 ]
 
 interface AppSidebarProps {
@@ -45,6 +46,7 @@ interface AppSidebarProps {
   readonly onSettingsClick: () => void
   readonly onLogoutClick: () => void
   readonly onHelpClick: () => void
+  readonly onShortcutsClick?: () => void
   readonly storageName: string
   readonly storageUsed: number | null
   readonly storageTotal: number | null
@@ -63,6 +65,7 @@ export const AppSidebar = memo(function AppSidebar({
   onSettingsClick,
   onLogoutClick,
   onHelpClick,
+  onShortcutsClick,
   storageName,
   storageUsed,
   storageTotal,
@@ -77,12 +80,12 @@ export const AppSidebar = memo(function AppSidebar({
         <div className="sidebar__section sidebar__section--first">
           <p className="sidebar__section-label">文件</p>
           <nav className="sidebar__nav" aria-label="文件导航">
-            {fileItems.map(({ id, label, icon: Icon }) => (
+            {fileItems.map(({ id, label, icon: Icon, shortcut }) => (
               <button
                 className={`nav-item${activeView === id ? ' nav-item--active' : ''}`}
                 key={id}
                 type="button"
-                title={label}
+                title={`${label} (${shortcut})`}
                 onClick={() => onSelect(id)}
                 aria-current={activeView === id ? 'page' : undefined}
               >
@@ -96,7 +99,7 @@ export const AppSidebar = memo(function AppSidebar({
         <div className="sidebar__section">
           <p className="sidebar__section-label">工具与存储</p>
           <nav className="sidebar__nav" aria-label="工具与存储导航">
-            {workspaceToolItems.map(({ id, label, icon: Icon }) => {
+            {workspaceToolItems.map(({ id, label, icon: Icon, shortcut }) => {
               const showSyncIssues = id === 'sync' && syncIssueCount > 0
               const showSyncActive = id === 'sync' && syncIssueCount === 0 && syncActiveCount > 0
               const showFileToolsActive = id === 'fileTools' && fileToolsActive
@@ -106,7 +109,7 @@ export const AppSidebar = memo(function AppSidebar({
                   className={`nav-item${activeView === id ? ' nav-item--active' : ''}`}
                   key={id}
                   type="button"
-                  title={label}
+                  title={`${label} (${shortcut})`}
                   onClick={() => onSelect(id)}
                   aria-current={activeView === id ? 'page' : undefined}
                 >
@@ -134,7 +137,7 @@ export const AppSidebar = memo(function AppSidebar({
         <button
           className={`nav-item sidebar__transfer-toggle${transferVisible ? ' sidebar__transfer-toggle--open' : ''}`}
           type="button"
-          title={transferVisible ? '收起传输面板' : '打开传输面板'}
+          title={transferVisible ? '收起传输面板 (Ctrl+J)' : '打开传输面板 (Ctrl+J)'}
           aria-label={activeTransferCount > 0 ? `传输队列，${activeTransferCount} 项进行中` : '传输队列'}
           aria-pressed={transferVisible}
           onClick={onToggleTransfers}
@@ -171,10 +174,21 @@ export const AppSidebar = memo(function AppSidebar({
         </button>
 
         <div className="sidebar__footer-actions">
-          <button className="footer-link footer-link--primary" type="button" title="设置" onClick={onSettingsClick}>
+          <button className="footer-link footer-link--primary" type="button" title="设置 (Ctrl+,)" onClick={onSettingsClick}>
             <Settings size={15} strokeWidth={1.75} aria-hidden="true" />
             <span className="footer-link__label">设置</span>
           </button>
+          {onShortcutsClick ? (
+            <button
+              className="footer-icon-button"
+              type="button"
+              aria-label="快捷键"
+              title="快捷键 (Ctrl+/)"
+              onClick={onShortcutsClick}
+            >
+              <Keyboard size={15} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          ) : null}
           <button
             className="footer-icon-button"
             type="button"

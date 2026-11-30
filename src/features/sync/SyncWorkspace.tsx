@@ -19,7 +19,9 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import { SyncFileDetails, SyncFileIssues } from './SyncFileDetails'
 import { Modal } from '../../components/Modal'
+import { useLatestRef } from '../../hooks/useLatestRef'
 import { commandErrorMessage, koofr } from '../../services/koofr'
+import { hasOpenDialog, isRefreshShortcut } from '../../shortcuts'
 import type {
   KoofrMount,
   LocalFileSelection,
@@ -368,6 +370,20 @@ export function SyncWorkspace({ mounts, defaultMountId, defaultRemotePath, sync 
     }
   }
 
+  const shortcutState = useLatestRef({ refreshing, refreshPairs })
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || hasOpenDialog()) return
+      if (isRefreshShortcut(event)) {
+        event.preventDefault()
+        const s = shortcutState.current
+        if (!s.refreshing) void s.refreshPairs()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [shortcutState])
+
   const showDetail = (pair: SyncPairSummary, tab: DetailTab = 'overview') => {
     setDetailPairId(pair.id)
     setDetailTab(tab)
@@ -527,7 +543,7 @@ export function SyncWorkspace({ mounts, defaultMountId, defaultRemotePath, sync 
               className="icon-button icon-button--bordered"
               type="button"
               aria-label="刷新同步状态"
-              title="刷新"
+              title="刷新 (F5)"
               disabled={refreshing}
               onClick={() => void refreshPairs()}
             >

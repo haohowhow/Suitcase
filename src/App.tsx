@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppSidebar, type NavView } from './components/AppSidebar'
 import { Modal } from './components/Modal'
+import { KeyboardShortcutsModal } from './components/KeyboardShortcuts'
 import { ThemePicker } from './components/ThemePicker'
 import { TitleBar } from './components/TitleBar'
 import { WorkspaceTabs, type WorkspaceTabItem } from './components/WorkspaceTabs'
@@ -29,6 +30,13 @@ import { useTransferManager } from './hooks/useTransferManager'
 import { useSyncManager } from './hooks/useSyncManager'
 import { useLatestRef } from './hooks/useLatestRef'
 import { installRuntimeTranslations } from './i18n'
+import {
+  hasOpenDialog,
+  isEditableTarget,
+  isPrimaryMod,
+  isRefreshShortcut,
+  isShortcutsGuideToggle,
+} from './shortcuts'
 import type {
   LocatedFile,
   LocalFileSelection,
@@ -63,7 +71,7 @@ const FileToolsWorkspace = lazy(() =>
 )
 
 type ShareTab = 'items' | 'links'
-type ModalKind = 'settings' | 'theme' | 'download' | 'splitUpload' | 'splitPrompt' | 'uploadDrop' | 'floatingPrompt' | 'share' | 'createFolder' | 'rename' | 'move' | 'copy' | 'delete' | 'emptyTrash' | null
+type ModalKind = 'settings' | 'shortcuts' | 'theme' | 'download' | 'splitUpload' | 'splitPrompt' | 'uploadDrop' | 'floatingPrompt' | 'share' | 'createFolder' | 'rename' | 'move' | 'copy' | 'delete' | 'emptyTrash' | null
 type AuthState = 'checking' | 'signedOut' | 'signingIn' | 'signedIn'
 
 const SHARE_TABS: readonly WorkspaceTabItem<ShareTab>[] = [
@@ -201,17 +209,7 @@ function App() {
   const collections = useKoofrCollections(authState === 'signedIn', collectionView ?? '')
   const activeMount = workspace.mounts.find((mount) => mount.id === workspace.activeMountId)
   const openSearch = useCallback(() => setSearchOpen(true), [])
-  useEffect(() => {
-    if (authState !== 'signedIn') return
-    const keyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k') return
-      if (document.querySelector('dialog[open]')) return
-      event.preventDefault()
-      openSearch()
-    }
-    document.addEventListener('keydown', keyDown)
-    return () => document.removeEventListener('keydown', keyDown)
-  }, [authState, openSearch])
+
   const sync = useSyncManager(authState, showNotice)
   const activeViewRef = useRef(activeView)
   useEffect(() => {
@@ -895,6 +893,81 @@ function App() {
     [setTransferVisible],
   )
   const handleCloseTransfer = useCallback(() => setTransferVisible(false), [setTransferVisible])
+  const handleOpenShortcuts = useCallback(() => setModalKind('shortcuts'), [])
+  const globalShortcutState = useLatestRef({
+    modalKind,
+    transferVisible,
+    openSearch,
+    handleOpenSettings,
+    handleToggleTransfers,
+    handleCloseTransfer,
+    selectNavigation,
+  })
+  useEffect(() => {
+    if (authState !== 'signedIn') return
+    const navigationShortcuts: readonly NavView[] = [
+      'files', 'recent', 'shared', 'trash', 'sync', 'vault', 'fileTools', 'places',
+    ]
+    // Registered on `document`: workspace handlers and these global ones share
+    // the bubble phase, and the window-level fallbacks below run after them.
+    const documentKeyDown = (event: KeyboardEvent) => {
+      const state = globalShortcutState.current
+      if (isShortcutsGuideToggle(event)) {
+        if (state.modalKind === 'shortcuts') {
+          event.preventDefault()
+          setModalKind(null)
+        } else if (!hasOpenDialog()) {
+          event.preventDefault()
+          setModalKind('shortcuts')
+        }
+        return
+      }
+      if (isPrimaryMod(event) && !event.shiftKey && event.key === ',') {
+        if (state.modalKind === 'settings') {
+          event.preventDefault()
+          setModalKind(null)
+        } else if (!hasOpenDialog()) {
+          event.preventDefault()
+          state.handleOpenSettings()
+        }
+        return
+      }
+      if (hasOpenDialog() || !isPrimaryMod(event) || event.shiftKey) return
+      const key = event.key.toLowerCase()
+      if (key === 'k') {
+        event.preventDefault()
+        state.openSearch()
+      } else if (key === 'j') {
+        event.preventDefault()
+        state.handleToggleTransfers()
+      } else if (key >= '1' && key <= '8' && !isEditableTarget(event.target)) {
+        event.preventDefault()
+        state.selectNavigation(navigationShortcuts[Number(key) - 1])
+      }
+    }
+    const windowKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || hasOpenDialog()) return
+      const state = globalShortcutState.current
+      if (isPrimaryMod(event) && !event.shiftKey && event.key.toLowerCase() === 'f'
+        && !isEditableTarget(event.target)) {
+        event.preventDefault()
+        state.openSearch()
+      } else if (isRefreshShortcut(event)) {
+        // Keep a view that has no refresh action from reloading the whole WebView.
+        event.preventDefault()
+      } else if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+        && event.key === 'Escape' && !isEditableTarget(event.target) && state.transferVisible) {
+        event.preventDefault()
+        state.handleCloseTransfer()
+      }
+    }
+    document.addEventListener('keydown', documentKeyDown)
+    window.addEventListener('keydown', windowKeyDown)
+    return () => {
+      document.removeEventListener('keydown', documentKeyDown)
+      window.removeEventListener('keydown', windowKeyDown)
+    }
+  }, [authState, globalShortcutState])
   const handleMountChange = useCallback(
     (mountId: string) => void workspace.loadDirectory(mountId, '/'),
     [workspace.loadDirectory],
@@ -996,6 +1069,7 @@ function App() {
             onSettingsClick={handleOpenSettings}
             onLogoutClick={logout}
             onHelpClick={openHelp}
+            onShortcutsClick={handleOpenShortcuts}
             storageName={activeMount?.name ?? ''}
             storageUsed={activeMount?.spaceUsed ?? null}
             storageTotal={activeMount?.spaceTotal ?? null}
@@ -1412,6 +1486,9 @@ function App() {
         </Modal>
       ) : null}
 
+      {authState === 'signedIn' && modalKind === 'shortcuts' ? (
+        <KeyboardShortcutsModal onClose={() => setModalKind(null)} />
+      ) : null}
       {modalKind === 'theme' ? (
         <Modal title="外观主题" actionLabel="完成" onClose={() => setModalKind(null)}>
           <ThemePicker value={themeId} onChange={selectTheme} />

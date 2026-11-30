@@ -13,9 +13,17 @@ import {
   Share2,
   Trash2,
 } from 'lucide-react'
-import { memo, useDeferredValue, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { FileTypeIcon } from '../../components/FileTypeIcon'
 import { isPreviewableFile } from '../../preview'
+import {
+  computeListStepIndex,
+  hasOpenDialog,
+  isEditableTarget,
+  isInteractiveElement,
+  isPrimaryMod,
+  isRefreshShortcut,
+} from '../../shortcuts'
 import type { LocatedFile, RemoteFile, TrashItem } from '../../types/backend'
 import type { CollectionView } from './useKoofrCollections'
 import { fileKind, formatBytes, formatModified, isDirectory } from '../../utils/format'
@@ -133,12 +141,20 @@ export const CollectionWorkspace = memo(function CollectionWorkspace({
   const [query, setQuery] = useState('')
   const [sortKey, setSortKey] = useState<CollectionSortKey>('time')
   const [sortDir, setSortDir] = useState<CollectionSortDir>('desc')
-  const [selection, setSelection] = useState<{ scope: CollectionView; ids: Set<string>; anchor: string | null }>({
+  const [selection, setSelection] = useState<{
+    scope: CollectionView
+    ids: Set<string>
+    anchor: string | null
+    /** Keyboard cursor; falls back to the anchor when unset. */
+    focus?: string | null
+  }>({
     scope: view,
     ids: EMPTY_SELECTION,
     anchor: null,
   })
   const deferredQuery = useDeferredValue(query)
+  const filterInputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLElement>(null)
   const selectedIds = selection.scope === view ? selection.ids : EMPTY_SELECTION
   const anchorId = selection.scope === view ? selection.anchor : null
   const details = viewDetails[view]
@@ -209,7 +225,7 @@ export const CollectionWorkspace = memo(function CollectionWorkspace({
       const next = new Set(current.scope === view ? current.ids : EMPTY_SELECTION)
       if (next.has(id)) next.delete(id)
       else next.add(id)
-      return { scope: view, ids: next, anchor: id }
+      return { scope: view, ids: next, anchor: id, focus: id }
     })
   }
 
@@ -223,7 +239,7 @@ export const CollectionWorkspace = memo(function CollectionWorkspace({
         for (let index = from; index <= to; index += 1) {
           next.add(visibleIds[index])
         }
-        setSelection({ scope: view, ids: next, anchor: anchorId })
+        setSelection({ scope: view, ids: next, anchor: anchorId, focus: id })
         return
       }
     }
@@ -231,7 +247,7 @@ export const CollectionWorkspace = memo(function CollectionWorkspace({
       toggleSelection(id)
       return
     }
-    setSelection({ scope: view, ids: new Set([id]), anchor: id })
+    setSelection({ scope: view, ids: new Set([id]), anchor: id, focus: id })
   }
 
   const toggleAll = () => {
@@ -255,6 +271,68 @@ export const CollectionWorkspace = memo(function CollectionWorkspace({
   const syncedText = lastSyncedAt
     ? `更新于 ${lastSyncedAt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
     : '尚未更新'
+  const focusId = selection.scope === view ? selection.focus ?? selection.anchor ?? null : null
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || hasOpenDialog()) return
+      if (isPrimaryMod(event) && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        filterInputRef.current?.focus()
+        filterInputRef.current?.select()
+        return
+      }
+      if (isRefreshShortcut(event)) {
+        event.preventDefault()
+        if (!loading && !busy) onRefresh()
+        return
+      }
+      const target = event.target
+      if (isEditableTarget(target)) return
+      const noModifier = !event.ctrlKey && !event.metaKey && !event.altKey
+      const primary = isPrimaryMod(event) && !event.shiftKey ? event.key.toLowerCase() : ''
+      if (primary === 'a') {
+        if (visibleIds.length === 0) return
+        event.preventDefault()
+        setSelection({ scope: view, ids: new Set(visibleIds), anchor: visibleIds[0], focus: visibleIds[0] })
+      } else if (event.key === 'Escape' && selectedIds.size > 0) {
+        event.preventDefault()
+        setSelection({ scope: view, ids: EMPTY_SELECTION, anchor: null, focus: null })
+      } else if (noModifier && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && visibleIds.length > 0) {
+        const currentIndex = focusId ? visibleIds.indexOf(focusId) : -1
+        const nextIndex = computeListStepIndex(event.key, currentIndex, visibleIds.length)
+        if (nextIndex === null) return
+        event.preventDefault()
+        const nextId = visibleIds[nextIndex]
+        setSelection((current) => {
+          const anchorId = event.shiftKey && current.scope === view && current.anchor ? current.anchor : nextId
+          const anchorIndex = visibleIds.indexOf(anchorId)
+          const from = Math.min(anchorIndex < 0 ? nextIndex : anchorIndex, nextIndex)
+          const to = Math.max(anchorIndex < 0 ? nextIndex : anchorIndex, nextIndex)
+          return { scope: view, ids: new Set(visibleIds.slice(from, to + 1)), anchor: anchorId, focus: nextId }
+        })
+        const row = listRef.current?.querySelectorAll<HTMLElement>('[data-collection-row]')[nextIndex]
+        row?.querySelector<HTMLButtonElement>('.file-name')?.focus({ preventScroll: true })
+        row?.scrollIntoView?.({ block: 'nearest' })
+      } else if (!isTrash && primary === 'd' && singleFile) {
+        event.preventDefault()
+        onDownload(singleFile)
+      } else if (!isTrash && event.key === 'Enter' && noModifier && !event.shiftKey && singleFile
+        && (!isInteractiveElement(target) || (target instanceof Element && target.classList.contains('file-name')))) {
+        event.preventDefault()
+        if (event.repeat) return
+        if (isDirectory(singleFile)) onOpenLocation(singleFile)
+        else if (previewableFile) onPreview(previewableFile)
+        else onDownload(singleFile)
+      } else if (!isTrash && event.code === 'Space' && noModifier && previewableFile
+        && (!(target instanceof HTMLButtonElement) || target.classList.contains('file-name'))) {
+        event.preventDefault()
+        if (!event.repeat) onPreview(previewableFile)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  })
 
   return (
     <main className="workspace collection-workspace">
@@ -263,9 +341,16 @@ export const CollectionWorkspace = memo(function CollectionWorkspace({
         <label className="search-box collection-search">
           <Search size={15} strokeWidth={1.8} />
           <input
+            ref={filterInputRef}
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return
+              event.preventDefault()
+              if (query) setQuery('')
+              else event.currentTarget.blur()
+            }}
             placeholder={`筛选${view}`}
             aria-label={`筛选${view}`}
           />
@@ -281,7 +366,7 @@ export const CollectionWorkspace = memo(function CollectionWorkspace({
               </button>
             </>
           ) : null}
-          <button className="icon-button icon-button--bordered" type="button" aria-label={`刷新${view}`} disabled={loading || busy} onClick={onRefresh}>
+          <button className="icon-button icon-button--bordered" type="button" aria-label={`刷新${view}`} title="刷新 (F5)" disabled={loading || busy} onClick={onRefresh}>
             <RefreshCw className={loading ? 'icon-spin' : ''} size={15} strokeWidth={1.8} />
           </button>
         </div>
@@ -320,6 +405,7 @@ export const CollectionWorkspace = memo(function CollectionWorkspace({
       </div>
 
       <section
+        ref={listRef}
         className={`file-list collection-list${(isTrash ? selectedTrash.length : selectedFiles.length) > 0 ? ' file-list--has-selection' : ''}`}
         role="grid"
         aria-label={`${view}列表`}
@@ -377,7 +463,7 @@ export const CollectionWorkspace = memo(function CollectionWorkspace({
           const previewable = isPreviewableFile(file)
           const direction = file.shareDirection === 'received' ? '共享给我' : file.shareDirection === 'outgoing' ? '我已共享' : null
           return (
-            <div className={`file-row collection-row${selected ? ' file-row--selected' : ''}`} role="row" aria-selected={selected} key={id}>
+            <div className={`file-row collection-row${selected ? ' file-row--selected' : ''}`} role="row" aria-selected={selected} data-collection-row key={id}>
               <button className={`checkbox${selected ? ' checkbox--checked' : ''}`} type="button" role="checkbox" aria-checked={selected} onClick={() => toggleSelection(id)} aria-label={`${selected ? '取消选择' : '选择'} ${file.name}`}>
                 {selected ? <Check size={12} strokeWidth={2.4} /> : null}
               </button>
@@ -420,7 +506,7 @@ export const CollectionWorkspace = memo(function CollectionWorkspace({
           const file = trashAsFile(item)
           const kind = fileKind(file)
           return (
-            <div className={`file-row collection-row${selected ? ' file-row--selected' : ''}`} role="row" aria-selected={selected} key={item.versionId}>
+            <div className={`file-row collection-row${selected ? ' file-row--selected' : ''}`} role="row" aria-selected={selected} data-collection-row key={item.versionId}>
               <button className={`checkbox${selected ? ' checkbox--checked' : ''}`} type="button" role="checkbox" aria-checked={selected} onClick={() => toggleSelection(item.versionId)} aria-label={`${selected ? '取消选择' : '选择'} ${item.name}`}>
                 {selected ? <Check size={12} strokeWidth={2.4} /> : null}
               </button>

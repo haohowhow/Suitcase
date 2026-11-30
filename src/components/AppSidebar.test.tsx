@@ -9,6 +9,7 @@ describe('AppSidebar', () => {
     const onSelect = vi.fn()
     const onToggleTransfers = vi.fn()
     const onSettingsClick = vi.fn()
+    const onShortcutsClick = vi.fn()
     const onHelpClick = vi.fn()
     const onLogoutClick = vi.fn()
 
@@ -24,6 +25,7 @@ describe('AppSidebar', () => {
         fileToolsActive
         mountCount={3}
         onSettingsClick={onSettingsClick}
+        onShortcutsClick={onShortcutsClick}
         onLogoutClick={onLogoutClick}
         onHelpClick={onHelpClick}
         storageName="Koofr"
@@ -51,6 +53,9 @@ describe('AppSidebar', () => {
 
     await user.click(screen.getByRole('button', { name: '设置' }))
     expect(onSettingsClick).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: '快捷键' }))
+    expect(onShortcutsClick).toHaveBeenCalledTimes(1)
 
     await user.click(screen.getByRole('button', { name: '帮助与反馈' }))
     expect(onHelpClick).toHaveBeenCalledTimes(1)

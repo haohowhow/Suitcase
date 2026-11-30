@@ -25,7 +25,16 @@ import {
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { FileTypeIcon } from '../../components/FileTypeIcon'
 import { Modal } from '../../components/Modal'
+import { useLatestRef } from '../../hooks/useLatestRef'
 import { isPreviewableFile } from '../../preview'
+import {
+  computeListStepIndex,
+  hasOpenDialog,
+  isEditableTarget,
+  isInteractiveElement,
+  isPrimaryMod,
+  isRefreshShortcut,
+} from '../../shortcuts'
 import { commandErrorMessage, isCommandErrorCode, koofr } from '../../services/koofr'
 import type { KoofrMount, RemoteFile, VaultDirectory, VaultEntry, VaultSummary } from '../../types/backend'
 import type { VaultTransferSpec } from '../../types/vault'
@@ -66,6 +75,7 @@ export function VaultWorkspace({
   const [directory, setDirectory] = useState<VaultDirectory | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [anchorId, setAnchorId] = useState<string | null>(null)
+  const [focusId, setFocusId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [sortKey, setSortKey] = useState<VaultSortKey>('name')
   const [sortDir, setSortDir] = useState<VaultSortDir>('asc')
@@ -96,6 +106,8 @@ export function VaultWorkspace({
   const [keyPromptBusy, setKeyPromptBusy] = useState(false)
 
   const directoryRef = useRef<VaultDirectory | null>(null)
+  const filterInputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLElement>(null)
   const deferredQuery = useDeferredValue(query)
 
   const onlineMounts = useMemo(
@@ -151,6 +163,7 @@ export function VaultWorkspace({
       setDirectory(next)
       setSelectedIds(new Set())
       setAnchorId(null)
+      setFocusId(null)
       setQuery('')
     } catch (cause) {
       if (isCommandErrorCode(cause, 'vault_locked')) {
@@ -343,6 +356,7 @@ export function VaultWorkspace({
       return next
     })
     setAnchorId(id)
+    setFocusId(id)
   }
 
   const selectRow = (id: string, event: ReactMouseEvent) => {
@@ -354,6 +368,7 @@ export function VaultWorkspace({
         const next = new Set(event.ctrlKey || event.metaKey ? selectedIds : [])
         for (let i = from; i <= to; i += 1) next.add(visibleEntries[i].id)
         setSelectedIds(next)
+        setFocusId(id)
         return
       }
     }
@@ -363,6 +378,7 @@ export function VaultWorkspace({
     }
     setSelectedIds(new Set([id]))
     setAnchorId(id)
+    setFocusId(id)
   }
 
   const toggleAll = () => {
@@ -375,6 +391,7 @@ export function VaultWorkspace({
       return next
     })
     setAnchorId(null)
+    setFocusId(null)
   }
 
   const createFolder = () => run(async () => {
@@ -465,6 +482,142 @@ export function VaultWorkspace({
     ? directory.breadcrumbs[directory.breadcrumbs.length - 2]
     : null
 
+  const shortcutState = useLatestRef({
+    directory,
+    parentBreadcrumb,
+    visibleEntries,
+    selected,
+    selectedIds,
+    singleSelected,
+    previewableSelected,
+    anchorId,
+    focusId,
+    relocation,
+    busy,
+    loading,
+    loadVaults,
+    refreshDirectory,
+    openDirectory,
+    upload,
+    downloadEntry,
+    completeRelocation,
+    onPreview,
+  })
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || hasOpenDialog()) return
+      const s = shortcutState.current
+      if (isRefreshShortcut(event)) {
+        event.preventDefault()
+        if (!s.busy && !s.loading) {
+          if (s.directory) s.refreshDirectory()
+          else void s.loadVaults()
+        }
+        return
+      }
+      if (!s.directory) return
+      if (isPrimaryMod(event) && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        filterInputRef.current?.focus()
+        filterInputRef.current?.select()
+        return
+      }
+      const target = event.target
+      if (isEditableTarget(target)) return
+      const noModifier = !event.ctrlKey && !event.metaKey && !event.altKey
+      const primary = isPrimaryMod(event) ? event.key.toLowerCase() : ''
+
+      if (((event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === 'ArrowUp')
+        || (noModifier && !event.shiftKey && event.key === 'Backspace'))
+        && s.parentBreadcrumb && !s.busy) {
+        event.preventDefault()
+        void s.openDirectory(s.directory.repoId, s.parentBreadcrumb.id)
+      } else if (primary === 'a' && !event.shiftKey) {
+        if (s.visibleEntries.length === 0) return
+        event.preventDefault()
+        setSelectedIds(new Set(s.visibleEntries.map((entry) => entry.id)))
+        setAnchorId(s.visibleEntries[0].id)
+        setFocusId(s.visibleEntries[0].id)
+      } else if (event.key === 'Escape') {
+        if (s.relocation) {
+          event.preventDefault()
+          setRelocation(null)
+        } else if (s.selectedIds.size > 0) {
+          event.preventDefault()
+          setSelectedIds(new Set())
+          setAnchorId(null)
+          setFocusId(null)
+        }
+      } else if (noModifier && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && s.visibleEntries.length > 0) {
+        const cursor = s.focusId ?? s.anchorId
+        const currentIndex = cursor ? s.visibleEntries.findIndex((entry) => entry.id === cursor) : -1
+        const nextIndex = computeListStepIndex(event.key, currentIndex, s.visibleEntries.length)
+        if (nextIndex === null) return
+        event.preventDefault()
+        const nextEntry = s.visibleEntries[nextIndex]
+        if (event.shiftKey && s.anchorId) {
+          const anchorIndex = s.visibleEntries.findIndex((entry) => entry.id === s.anchorId)
+          const from = Math.min(anchorIndex < 0 ? nextIndex : anchorIndex, nextIndex)
+          const to = Math.max(anchorIndex < 0 ? nextIndex : anchorIndex, nextIndex)
+          setSelectedIds(new Set(s.visibleEntries.slice(from, to + 1).map((entry) => entry.id)))
+        } else {
+          setSelectedIds(new Set([nextEntry.id]))
+          setAnchorId(nextEntry.id)
+        }
+        setFocusId(nextEntry.id)
+        const row = listRef.current?.querySelectorAll<HTMLElement>('[data-vault-row]')[nextIndex]
+        row?.querySelector<HTMLButtonElement>('.file-name')?.focus({ preventScroll: true })
+        row?.scrollIntoView?.({ block: 'nearest' })
+      } else if (primary === 'n' && event.shiftKey && !s.busy) {
+        event.preventDefault()
+        setFolderName('')
+        setCreateFolderOpen(true)
+      } else if (primary === 'u' && !event.shiftKey && !s.busy) {
+        event.preventDefault()
+        void s.upload()
+      } else if (primary === 'd' && !event.shiftKey && !s.busy && s.singleSelected && s.singleSelected.entryType === 'file') {
+        event.preventDefault()
+        void s.downloadEntry(s.singleSelected)
+      } else if (noModifier && !event.shiftKey && event.key === 'F2' && !s.busy && s.singleSelected) {
+        event.preventDefault()
+        setRenameTarget(s.singleSelected)
+        setRenameName(s.singleSelected.name)
+      } else if (noModifier && !event.shiftKey && event.key === 'Delete' && !s.busy && !s.relocation && s.selected.length > 0) {
+        event.preventDefault()
+        setConfirmingDelete(true)
+      } else if ((primary === 'x' || primary === 'c') && !event.shiftKey && !s.busy && s.singleSelected) {
+        if (primary === 'c' && window.getSelection()?.toString()) return
+        event.preventDefault()
+        setRelocation({ entry: s.singleSelected, isMove: primary === 'x' })
+      } else if (primary === 'v' && !event.shiftKey && !s.busy && s.relocation) {
+        event.preventDefault()
+        void s.completeRelocation()
+      } else if (noModifier && event.code === 'Space' && !s.busy && s.previewableSelected
+        && (!(target instanceof HTMLButtonElement) || target.classList.contains('file-name'))) {
+        event.preventDefault()
+        if (!event.repeat) {
+          const targetEntry = s.previewableSelected
+          s.onPreview(s.directory.repoId, targetEntry, () => void s.downloadEntry(targetEntry))
+        }
+      } else if (noModifier && !event.shiftKey && event.key === 'Enter' && !s.busy && s.singleSelected
+        && (!isInteractiveElement(target) || (target instanceof Element && target.classList.contains('file-name')))) {
+        event.preventDefault()
+        if (event.repeat) return
+        if (s.singleSelected.entryType === 'dir') {
+          void s.openDirectory(s.directory.repoId, s.singleSelected.id)
+        } else if (s.previewableSelected) {
+          const targetEntry = s.previewableSelected
+          s.onPreview(s.directory.repoId, targetEntry, () => void s.downloadEntry(targetEntry))
+        } else {
+          void s.downloadEntry(s.singleSelected)
+        }
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [shortcutState])
+
   return (
     <main className="workspace vault-page" aria-label="私人保险箱">
       {!directory ? (
@@ -485,7 +638,7 @@ export function VaultWorkspace({
                 className="icon-button icon-button--bordered"
                 type="button"
                 aria-label="刷新保险箱列表"
-                title="刷新"
+                title="刷新 (F5)"
                 disabled={busy || loading}
                 onClick={() => void loadVaults()}
               >
@@ -633,6 +786,8 @@ export function VaultWorkspace({
                 setDirectory(null)
                 setRelocation(null)
                 setSelectedIds(new Set())
+                setAnchorId(null)
+                setFocusId(null)
               }}
             >
               <ArrowLeft size={14} strokeWidth={1.85} />
@@ -656,9 +811,16 @@ export function VaultWorkspace({
             <label className="search-box">
               <Search size={15} strokeWidth={1.8} />
               <input
+                ref={filterInputRef}
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape') return
+                  event.preventDefault()
+                  if (query) setQuery('')
+                  else event.currentTarget.blur()
+                }}
                 placeholder="筛选当前加密文件夹"
                 aria-label="筛选当前加密文件夹"
               />
@@ -684,7 +846,7 @@ export function VaultWorkspace({
                 className="icon-button icon-button--bordered"
                 type="button"
                 aria-label="刷新"
-                title="刷新"
+                title="刷新 (F5)"
                 disabled={busy || loading}
                 onClick={refreshDirectory}
               >
@@ -791,6 +953,7 @@ export function VaultWorkspace({
           </div>
 
           <section
+            ref={listRef}
             className={`file-list${selected.length > 0 ? ' file-list--has-selection' : ''}`}
             role="grid"
             aria-label={`${directory.repoName} 内容`}
@@ -879,6 +1042,7 @@ export function VaultWorkspace({
                   className={`file-row${isSelected ? ' file-row--selected' : ''}`}
                   role="row"
                   aria-selected={isSelected}
+                  data-vault-row
                   key={entry.id}
                 >
                   <button

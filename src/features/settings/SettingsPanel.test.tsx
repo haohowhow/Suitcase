@@ -335,4 +335,15 @@ describe('SettingsPanel new sections', () => {
       mode: 'full',
     })
   })
+
+  it('shows the searchable shortcuts guide under the Shortcuts tab', async () => {
+    const user = userEvent.setup()
+    renderSettings()
+    await user.click(screen.getByRole('tab', { name: '快捷键' }))
+
+    expect(screen.getByRole('heading', { name: '快捷键' })).not.toBeNull()
+    const search = screen.getByRole('searchbox', { name: '搜索快捷键' })
+    await user.type(search, 'F2')
+    expect(screen.getByText('重命名所选项目')).not.toBeNull()
+  })
 })

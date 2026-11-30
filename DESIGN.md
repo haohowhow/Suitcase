@@ -127,7 +127,7 @@ All spacing derives from a 4px base.
 ### Modal
 
 - **Structure**: backdrop → semantic dialog section → close button, heading, content, footer with right-aligned buttons (secondary, then primary). Buttons keep their natural width (min 96px); never stretch them across the dialog.
-- **Variants**: standard, wide, settings (fixed size, bordered header and footer, two-pane body), download destination, and split-upload setup.
+- **Variants**: standard, wide, settings (fixed size, bordered header and footer, two-pane body), shortcuts guide (`760×640` searchable list with tactile `<kbd>` keycaps), download destination, and split-upload setup.
 - **Surface**: opaque `--surface` with a 1px border; no backdrop blur on the dialog or the overlay.
 - **Spacing**: `--space-3` through `--space-6`.
 - **States**: opening, visible, busy/disabled action, validation error, closing.

@@ -23,10 +23,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { FileTypeIcon } from '../../components/FileTypeIcon'
 import { Modal } from '../../components/Modal'
 import { isPreviewableFile } from '../../preview'
+import {
+  computeListStepIndex,
+  isEditableTarget,
+  isInteractiveElement,
+  isRefreshShortcut,
+} from '../../shortcuts'
 import type { KoofrMount, RemoteFile } from '../../types/backend'
 import type { UploadMode } from '../../types/files'
 import { UploadModeMenu } from './UploadModeMenu'
@@ -120,7 +126,13 @@ export const FileWorkspace = memo(function FileWorkspace({
   const [sortKey, setSortKey] = useState<SortKey>('name')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
   const scope = `${activeMountId}:${path}`
-  const [selection, setSelection] = useState<{ scope: string; ids: Set<string>; anchor: string | null }>({
+  const [selection, setSelection] = useState<{
+    scope: string
+    ids: Set<string>
+    anchor: string | null
+    /** Keyboard cursor; falls back to the anchor when unset. */
+    focus?: string | null
+  }>({
     scope,
     ids: EMPTY_SELECTION,
     anchor: null,
@@ -132,6 +144,7 @@ export const FileWorkspace = memo(function FileWorkspace({
   const activeMount = mounts.find((mount) => mount.id === activeMountId)
   const currentMenu = contextMenu?.scope === scope ? contextMenu : null
   const currentAddress = address?.scope === scope ? address : null
+  const listRef = useRef<HTMLElement>(null)
   const closeContextMenu = useCallback(() => setContextMenu(null), [])
   const clearSelection = useCallback(() => setSelection({ scope, ids: EMPTY_SELECTION, anchor: null }), [scope])
 
@@ -180,14 +193,14 @@ export const FileWorkspace = memo(function FileWorkspace({
             if (remove) next.delete(path)
             else next.add(path)
           }
-          return { scope, ids: next, anchor: current.anchor }
+          return { scope, ids: next, anchor: current.anchor, focus: id }
         }
       }
-      if (!additive) return { scope, ids: new Set([id]), anchor: id }
+      if (!additive) return { scope, ids: new Set([id]), anchor: id, focus: id }
       const next = new Set(current.ids)
       if (next.has(id)) next.delete(id)
       else next.add(id)
-      return { scope, ids: next, anchor: id }
+      return { scope, ids: next, anchor: id, focus: id }
     })
   }
 
@@ -200,6 +213,7 @@ export const FileWorkspace = memo(function FileWorkspace({
     })
   }, [scope, visibleFiles])
 
+  const focusPath = selection.scope === scope ? selection.focus ?? selection.anchor ?? null : null
   const singleSelection = selectedFiles.length === 1 ? selectedFiles[0] : null
   const previewableSelection = singleSelection && isPreviewableFile(singleSelection) ? singleSelection : null
   const canModify = Boolean(activeMountId) && !loading && !error
@@ -217,22 +231,41 @@ export const FileWorkspace = memo(function FileWorkspace({
         onHistory(event.key === 'ArrowLeft' ? -1 : 1)
         return
       }
-      if (
-        target instanceof HTMLInputElement
-        || target instanceof HTMLTextAreaElement
-        || target instanceof HTMLSelectElement
-        || (target instanceof HTMLElement && target.isContentEditable)
-      ) {
+      if (isRefreshShortcut(event)) {
+        event.preventDefault()
+        if (!loading) onRefresh()
         return
       }
+      const plainAlt = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+      if (plainAlt && event.key === 'ArrowUp' && path !== '/' && !isEditableTarget(target)) {
+        event.preventDefault()
+        onNavigate(parentDirectory(path))
+        return
+      }
+      if (plainAlt && event.key === 'Enter' && singleSelection && !isEditableTarget(target)) {
+        event.preventDefault()
+        setProperties(singleSelection)
+        return
+      }
+      if (isEditableTarget(target)) return
       const shortcut = (event.ctrlKey || event.metaKey) && !event.altKey ? event.key.toLowerCase() : ''
-      if (shortcut === 'l' && activeMountId) {
+      const noModifier = !event.ctrlKey && !event.metaKey && !event.altKey
+      if (shortcut === 'l' && !event.shiftKey && activeMountId) {
         event.preventDefault()
         setAddress({ scope, value: path })
-      } else if (shortcut === 'a') {
+      } else if (shortcut === 'a' && !event.shiftKey) {
         if (visibleFiles.length === 0) return
         event.preventDefault()
         selectAll()
+      } else if (shortcut === 'n' && event.shiftKey && canModify) {
+        event.preventDefault()
+        onCreateFolder()
+      } else if (shortcut === 'u' && canModify) {
+        event.preventDefault()
+        onUpload(event.shiftKey ? 'folder' : 'compatible')
+      } else if (shortcut === 'd' && !event.shiftKey && selectedFiles.length > 0) {
+        event.preventDefault()
+        downloadSelection(selectedFiles)
       } else if (event.key === 'Escape' && selectedFiles.length > 0) {
         event.preventDefault()
         clearSelection()
@@ -245,15 +278,34 @@ export const FileWorkspace = memo(function FileWorkspace({
       } else if (event.key === 'Backspace' && path !== '/') {
         event.preventDefault()
         onNavigate(parentDirectory(path))
-      } else if ((shortcut === 'c' || shortcut === 'x') && canModify && clipboard && selectedFiles.length) {
+      } else if ((shortcut === 'c' || shortcut === 'x') && !event.shiftKey && canModify && clipboard && selectedFiles.length) {
         if (shortcut === 'c' && window.getSelection()?.toString()) return
         event.preventDefault()
         clipboard.stage(selectedFiles, shortcut === 'x' ? 'cut' : 'copy')
-      } else if (shortcut === 'v' && canModify && clipboard?.canPaste) {
+      } else if (shortcut === 'v' && !event.shiftKey && canModify && clipboard?.canPaste) {
         event.preventDefault()
         clipboard.paste()
-      } else if (event.code === 'Space' && previewableSelection &&
-        (!event.ctrlKey && !event.metaKey && !event.altKey) &&
+      } else if (noModifier && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && visibleFiles.length > 0) {
+        const currentIndex = focusPath ? visibleFiles.findIndex((file) => file.path === focusPath) : -1
+        const nextIndex = computeListStepIndex(event.key, currentIndex, visibleFiles.length)
+        if (nextIndex === null) return
+        event.preventDefault()
+        const nextPath = visibleFiles[nextIndex].path
+        setSelection((current) => {
+          const anchorPath = event.shiftKey && current.scope === scope && current.anchor ? current.anchor : nextPath
+          const anchorIndex = visibleFiles.findIndex((file) => file.path === anchorPath)
+          const from = Math.min(anchorIndex < 0 ? nextIndex : anchorIndex, nextIndex)
+          const to = Math.max(anchorIndex < 0 ? nextIndex : anchorIndex, nextIndex)
+          const ids = new Set(visibleFiles.slice(from, to + 1).map((file) => file.path))
+          return { scope, ids, anchor: anchorPath, focus: nextPath }
+        })
+        const row = listRef.current?.querySelectorAll<HTMLElement>('[data-selection-path]')[nextIndex]
+        row?.querySelector<HTMLButtonElement>('.file-name')?.focus({ preventScroll: true })
+        row?.scrollIntoView?.({ block: 'nearest' })
+      } else if (event.key === 'Enter' && !event.shiftKey && noModifier && singleSelection && !isInteractiveElement(target)) {
+        event.preventDefault()
+        if (!event.repeat) openItem(singleSelection)
+      } else if (event.code === 'Space' && previewableSelection && noModifier &&
         (!(target instanceof HTMLButtonElement) || target.classList.contains('file-name'))) {
         event.preventDefault()
         if (!event.repeat) onPreview(previewableSelection)
@@ -279,7 +331,7 @@ export const FileWorkspace = memo(function FileWorkspace({
       document.removeEventListener('mousedown', handleMouseHistory)
       document.removeEventListener('auxclick', handleMouseHistory)
     }
-  }, [activeMountId, canModify, clearSelection, clipboard, closeContextMenu, currentMenu, onDelete, onHistory, onNavigate, onPreview, onRename, path, previewableSelection, scope, selectAll, selectedFiles, singleSelection, visibleFiles.length])
+  })
 
   const openItem = (file: RemoteFile) => {
     if (isDirectory(file)) onNavigate(file.path)
@@ -303,38 +355,38 @@ export const FileWorkspace = memo(function FileWorkspace({
     const single = targets.length === 1 ? targets[0] : null
     const actions: FileMenuAction[] = []
     if (single && isDirectory(single)) {
-      actions.push({ label: '打开', icon: <Folder size={15} />, run: () => onNavigate(single.path) })
+      actions.push({ label: '打开', icon: <Folder size={15} />, run: () => onNavigate(single.path), shortcut: 'Enter' })
     } else if (single && isPreviewableFile(single)) {
-      actions.push({ label: '预览', icon: <Eye size={15} />, run: () => onPreview(single) })
+      actions.push({ label: '预览', icon: <Eye size={15} />, run: () => onPreview(single), shortcut: '空格', shortcutTranslatable: true })
     }
     if (targets.length) {
-      actions.push({ label: '下载', icon: <ArrowDownToLine size={15} />, run: () => downloadSelection(targets) })
+      actions.push({ label: '下载', icon: <ArrowDownToLine size={15} />, run: () => downloadSelection(targets), shortcut: 'Ctrl+D' })
       if (single) {
         actions.push(
           { label: '分享', icon: <Share2 size={15} />, run: () => onShare(single) },
-          { label: '重命名', icon: <Pencil size={15} />, run: () => onRename(single) },
+          { label: '重命名', icon: <Pencil size={15} />, run: () => onRename(single), shortcut: 'F2' },
         )
       }
       if (clipboard) {
         actions.push(
-          { label: '剪切', icon: <Scissors size={15} />, run: () => clipboard.stage(targets, 'cut') },
-          { label: '复制', icon: <Copy size={15} />, run: () => clipboard.stage(targets, 'copy') },
+          { label: '剪切', icon: <Scissors size={15} />, run: () => clipboard.stage(targets, 'cut'), shortcut: 'Ctrl+X' },
+          { label: '复制', icon: <Copy size={15} />, run: () => clipboard.stage(targets, 'copy'), shortcut: 'Ctrl+C' },
         )
       }
       actions.push({ label: '移动到…', icon: <FolderInput size={15} />, run: () => onMove(targets) })
       if (onCopy) actions.push({ label: '复制到…', icon: <Copy size={15} />, run: () => onCopy(targets) })
-      if (single) actions.push({ label: '属性', icon: <Info size={15} />, run: () => setProperties(single) })
-      actions.push({ label: '删除', icon: <Trash2 size={15} />, run: () => onDelete(targets), danger: true })
+      if (single) actions.push({ label: '属性', icon: <Info size={15} />, run: () => setProperties(single), shortcut: 'Alt+Enter' })
+      actions.push({ label: '删除', icon: <Trash2 size={15} />, run: () => onDelete(targets), danger: true, shortcut: 'Del' })
       return actions
     }
     if (clipboard) actions.push({
-      label: '粘贴', icon: <ClipboardPaste size={15} />, run: clipboard.paste, disabled: !canModify || !clipboard.canPaste,
+      label: '粘贴', icon: <ClipboardPaste size={15} />, run: clipboard.paste, disabled: !canModify || !clipboard.canPaste, shortcut: 'Ctrl+V',
     })
     actions.push(
-      { label: '新建文件夹', icon: <FolderPlus size={15} />, run: onCreateFolder, disabled: !canModify },
-      { label: '上传文件', icon: <FolderInput size={15} />, run: () => onUpload('compatible'), disabled: !canModify },
-      { label: '上传文件夹', icon: <FolderInput size={15} />, run: () => onUpload('folder'), disabled: !canModify },
-      { label: '刷新当前文件夹', icon: <RefreshCw size={15} />, run: onRefresh, disabled: loading },
+      { label: '新建文件夹', icon: <FolderPlus size={15} />, run: onCreateFolder, disabled: !canModify, shortcut: 'Ctrl+Shift+N' },
+      { label: '上传文件', icon: <FolderInput size={15} />, run: () => onUpload('compatible'), disabled: !canModify, shortcut: 'Ctrl+U' },
+      { label: '上传文件夹', icon: <FolderInput size={15} />, run: () => onUpload('folder'), disabled: !canModify, shortcut: 'Ctrl+Shift+U' },
+      { label: '刷新当前文件夹', icon: <RefreshCw size={15} />, run: onRefresh, disabled: loading, shortcut: 'F5' },
     )
     return actions
   }
@@ -410,13 +462,14 @@ export const FileWorkspace = memo(function FileWorkspace({
           <button
             className="secondary-button"
             type="button"
+            title="新建文件夹 (Ctrl+Shift+N)"
             disabled={!activeMountId || loading}
             onClick={onCreateFolder}
           >
             <FolderPlus size={15} strokeWidth={1.8} />
             新建文件夹
           </button>
-          <button className="icon-button icon-button--bordered" type="button" aria-label="刷新当前文件夹" disabled={loading} onClick={onRefresh}>
+          <button className="icon-button icon-button--bordered" type="button" aria-label="刷新当前文件夹" title="刷新当前文件夹 (F5)" disabled={loading} onClick={onRefresh}>
             <RefreshCw className={loading ? 'icon-spin' : ''} size={15} strokeWidth={1.8} />
           </button>
         </div>
@@ -436,11 +489,11 @@ export const FileWorkspace = memo(function FileWorkspace({
             </button>
             <i aria-hidden="true" />
             <div className="selection-toolbar__actions">
-              <button type="button" onClick={() => downloadSelection(selectedFiles)}>
+              <button type="button" title="下载 (Ctrl+D)" onClick={() => downloadSelection(selectedFiles)}>
                 <ArrowDownToLine size={15} strokeWidth={1.8} />下载
               </button>
               {previewableSelection && (
-                <button type="button" onClick={() => onPreview(previewableSelection)}>
+                <button type="button" title="预览 (空格)" onClick={() => onPreview(previewableSelection)}>
                   <Eye size={15} strokeWidth={1.8} />预览
                 </button>
               )}
@@ -449,7 +502,7 @@ export const FileWorkspace = memo(function FileWorkspace({
                   <button type="button" onClick={() => onShare(singleSelection)}>
                     <Share2 size={15} strokeWidth={1.8} />分享
                   </button>
-                  <button type="button" onClick={() => onRename(singleSelection)}>
+                  <button type="button" title="重命名 (F2)" onClick={() => onRename(singleSelection)}>
                     <Pencil size={15} strokeWidth={1.8} />重命名
                   </button>
                 </>
@@ -462,7 +515,7 @@ export const FileWorkspace = memo(function FileWorkspace({
                   <Copy size={15} strokeWidth={1.8} />复制
                 </button>
               )}
-              <button className="selection-action--danger" type="button" onClick={() => onDelete(selectedFiles)}>
+              <button className="selection-action--danger" type="button" title="删除 (Delete)" onClick={() => onDelete(selectedFiles)}>
                 <Trash2 size={15} strokeWidth={1.8} />删除
               </button>
             </div>
@@ -471,6 +524,7 @@ export const FileWorkspace = memo(function FileWorkspace({
       </div>
 
       <section
+        ref={listRef}
         className="file-list file-list--workspace"
         role="grid"
         aria-label="文件列表"

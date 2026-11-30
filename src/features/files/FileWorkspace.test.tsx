@@ -438,4 +438,83 @@ describe('FileWorkspace', () => {
     expect(rows[1].textContent).toContain('b.txt')
     expect(rows[2].textContent).toContain('a.txt')
   })
+
+  it('supports extended file management, refresh, and arrow-key navigation shortcuts', async () => {
+    const user = userEvent.setup()
+    const folder: RemoteFile = {
+      name: 'Docs', entryType: 'dir', modified: 0, size: 0, contentType: '', hash: '', path: '/Work/Docs',
+    }
+    const alpha: RemoteFile = {
+      name: 'alpha.txt', entryType: 'file', modified: 0, size: 10, contentType: 'text/plain', hash: '', path: '/Work/alpha.txt',
+    }
+    const beta: RemoteFile = {
+      name: 'beta.txt', entryType: 'file', modified: 0, size: 20, contentType: 'text/plain', hash: '', path: '/Work/beta.txt',
+    }
+    const onNavigate = vi.fn()
+    const onCreateFolder = vi.fn()
+    const onUpload = vi.fn()
+    const onDownload = vi.fn()
+    const onRefresh = vi.fn()
+    const onPreview = vi.fn()
+
+    render(
+      <FileWorkspace
+        mounts={[{ id: 'mount-1', name: 'Koofr', mountType: 'device', spaceTotal: 1000, spaceUsed: 100, online: true, isPrimary: true, isShared: false }]}
+        activeMountId="mount-1"
+        path="/Work"
+        files={[alpha, beta, folder]}
+        loading={false}
+        error=""
+        lastSyncedAt={null}
+        {...defaultCallbacks}
+        onNavigate={onNavigate}
+        onCreateFolder={onCreateFolder}
+        onUpload={onUpload}
+        onDownload={onDownload}
+        onRefresh={onRefresh}
+        onPreview={onPreview}
+      />,
+    )
+
+    fireEvent.keyDown(document, { key: 'ArrowDown' })
+    expect(screen.getByRole('checkbox', { name: '取消选择 Docs' }).getAttribute('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Docs' }))
+
+    fireEvent.keyDown(document, { key: 'End' })
+    expect(screen.getByRole('checkbox', { name: '取消选择 beta.txt' }).getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.keyDown(document, { key: 'ArrowUp', shiftKey: true })
+    expect(screen.getByRole('checkbox', { name: '取消选择 alpha.txt' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('checkbox', { name: '取消选择 beta.txt' }).getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.keyDown(document, { key: 'd', ctrlKey: true })
+    expect(onDownload).toHaveBeenCalledWith([alpha, beta])
+
+    fireEvent.keyDown(document, { key: 'Home' })
+    expect(screen.getByRole('checkbox', { name: '取消选择 Docs' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Docs' }), { key: 'Enter' })
+    expect(onNavigate).toHaveBeenCalledWith('/Work/Docs')
+
+    fireEvent.keyDown(document, { key: 'ArrowDown' })
+    fireEvent.keyDown(document, { key: 'Enter', altKey: true })
+    const propertiesDialog = screen.getByRole('dialog', { name: '属性' })
+    expect(propertiesDialog).not.toBeNull()
+    await user.click(propertiesDialog.querySelector<HTMLButtonElement>('.modal__close')!)
+
+    fireEvent.keyDown(document, { key: 'n', ctrlKey: true, shiftKey: true })
+    fireEvent.keyDown(document, { key: 'u', ctrlKey: true })
+    fireEvent.keyDown(document, { key: 'u', ctrlKey: true, shiftKey: true })
+    fireEvent.keyDown(document, { key: 'F5' })
+    fireEvent.keyDown(document, { key: 'r', ctrlKey: true })
+    fireEvent.keyDown(document, { key: 'ArrowUp', altKey: true })
+
+    expect(onCreateFolder).toHaveBeenCalledOnce()
+    expect(onUpload.mock.calls).toEqual([['compatible'], ['folder']])
+    expect(onRefresh).toHaveBeenCalledTimes(2)
+    expect(onNavigate).toHaveBeenCalledWith('/')
+
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'alpha.txt' }), { clientX: 20, clientY: 30 })
+    const renameItem = screen.getByRole('menuitem', { name: '重命名' })
+    expect(renameItem.querySelector('.file-context-menu__shortcut')?.textContent).toBe('F2')
+  })
 })

@@ -1,8 +1,10 @@
 import { Clipboard, Copy, Download, LoaderCircle, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useLatestRef } from '../../hooks/useLatestRef'
 import { commandErrorMessage } from '../../services/koofr'
 import { publicLinks } from '../../services/publicLinks'
+import { hasOpenDialog, isPrimaryMod, isRefreshShortcut } from '../../shortcuts'
 import type { KoofrMount, PublicLink } from '../../types/backend'
 
 interface ShareLinksWorkspaceProps {
@@ -24,6 +26,7 @@ export function ShareLinksWorkspace({ mounts, headerTabs }: ShareLinksWorkspaceP
   const [confirmingId, setConfirmingId] = useState('')
   const [copiedId, setCopiedId] = useState('')
   const deferredQuery = useDeferredValue(query)
+  const filterInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!mountId || !mounts.some((mount) => mount.id === mountId)) {
@@ -66,6 +69,26 @@ export function ShareLinksWorkspace({ mounts, headerTabs }: ShareLinksWorkspaceP
     void loadLinks()
   }, [loadLinks])
 
+  const shortcutState = useLatestRef({ loading, busy, mountId, loadLinks })
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || hasOpenDialog()) return
+      if (isPrimaryMod(event) && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        filterInputRef.current?.focus()
+        filterInputRef.current?.select()
+        return
+      }
+      if (isRefreshShortcut(event)) {
+        event.preventDefault()
+        const s = shortcutState.current
+        if (!s.loading && !s.busy && s.mountId) void s.loadLinks()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [shortcutState])
+
   const removeLink = async (link: PublicLink) => {
     if (confirmingId !== link.id) {
       setConfirmingId(link.id)
@@ -100,9 +123,16 @@ export function ShareLinksWorkspace({ mounts, headerTabs }: ShareLinksWorkspaceP
         <label className="search-box collection-search">
           <Search size={15} strokeWidth={1.8} />
           <input
+            ref={filterInputRef}
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return
+              event.preventDefault()
+              if (query) setQuery('')
+              else event.currentTarget.blur()
+            }}
             placeholder="筛选分享链接"
             aria-label="筛选分享链接"
           />
@@ -123,7 +153,7 @@ export function ShareLinksWorkspace({ mounts, headerTabs }: ShareLinksWorkspaceP
             className="icon-button icon-button--bordered"
             type="button"
             aria-label="刷新分享链接"
-            title="刷新"
+            title="刷新 (F5)"
             disabled={loading || busy || !mountId}
             onClick={() => void loadLinks()}
           >

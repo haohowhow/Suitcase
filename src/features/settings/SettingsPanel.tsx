@@ -12,6 +12,7 @@ import {
   History,
   Info,
   KeyRound,
+  Keyboard,
   Link as LinkIcon,
   MemoryStick,
   Palette,
@@ -20,6 +21,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { memo, useEffect, useMemo, useState, type ComponentType } from 'react'
+import { KeyboardShortcutsContent } from '../../components/KeyboardShortcuts'
 import { themes, type ThemeId } from '../../theme'
 import type {
   AppSettings,
@@ -123,6 +125,7 @@ type SectionId =
   | 'notifications'
   | 'storage'
   | 'security'
+  | 'shortcuts'
   | 'about'
 
 interface SectionMeta {
@@ -139,6 +142,7 @@ const SECTIONS: readonly SectionMeta[] = [
   { id: 'notifications', label: '通知与悬浮窗', icon: Bell },
   { id: 'storage', label: '存储与日志', icon: Database },
   { id: 'security', label: '账户与安全', icon: ShieldCheck },
+  { id: 'shortcuts', label: '快捷键', icon: Keyboard },
   { id: 'about', label: '关于', icon: Info },
 ]
 
@@ -1474,6 +1478,19 @@ export const SettingsPanel = memo(function SettingsPanel(props: SettingsPanelPro
                 <option value={240}>4 小时</option>
               </select>
             </div>
+          </section>
+        ) : null}
+
+        {activeSection === 'shortcuts' ? (
+          <section className="settings-section">
+            <header className="settings-section__heading">
+              <Keyboard aria-hidden="true" />
+              <div>
+                <h3>快捷键</h3>
+                <p>常用键盘与鼠标操作参考。随时按 Ctrl+/ 或 ? 打开快捷键说明窗口。</p>
+              </div>
+            </header>
+            <KeyboardShortcutsContent />
           </section>
         ) : null}
 

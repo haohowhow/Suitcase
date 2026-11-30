@@ -11,7 +11,7 @@ Built with Tauri v2, React, TypeScript, and Rust. The goal is a native file-mana
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows)](#requirements)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri)](https://v2.tauri.app/)
 
-[中文](README.md) · [Download](https://github.com/haohowhow/Suitcase/releases) · [Building](docs/BUILDING.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md)
+[中文](README.md) · [Download](https://github.com/haohowhow/Suitcase/releases) · [Building](docs/BUILDING.md) · [Architecture](docs/ARCHITECTURE.md) · [Shortcuts](docs/SHORTCUTS.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -32,6 +32,7 @@ Built with Tauri v2, React, TypeScript, and Rust. The goal is a native file-mana
     - [Building from source](#building-from-source)
   - [Building from source](#building-from-source-1)
   - [Common commands](#common-commands)
+  - [Keyboard shortcuts](#keyboard-shortcuts)
   - [Architecture \& security boundary](#architecture--security-boundary)
   - [Where data is stored](#where-data-is-stored)
   - [Roadmap](#roadmap)
@@ -62,7 +63,8 @@ Suitcase is an unaffiliated, Windows-first alternative client built around a nat
   - Detects connected Koofr, Google Drive, OneDrive, Dropbox, and other storage mounts.
   - Create folders, upload, download, rename, move, copy, delete, and restore from trash.
   - Press `Ctrl+K` to search the Koofr account index and filter by location, file type, size, or modified date. Results can be previewed, downloaded, or located in their containing folders.
-  - Right-click an item or empty space for its context menu. Use `Alt+Left/Right` or the mouse side buttons for history, `Ctrl+X/C/V` for the in-app clipboard, Space for quick preview, and `Ctrl+L` to type a folder path.
+  - Right-click an item or empty space for its context menu (with shortcut hints). Navigate with arrow keys / `Home` / `End` (add `Shift` to extend selection), `Alt+Left/Right` or mouse side buttons for history, `Alt+Up` / `Backspace` for the parent folder, `Ctrl+X/C/V` for the in-app clipboard, `Ctrl+Shift+N` for a new folder, `Ctrl+U` / `Ctrl+Shift+U` to upload files or folders, `Ctrl+D` to download, `F2` to rename, `Alt+Enter` for properties, Space for quick preview, and `Ctrl+L` to type a folder path.
+  - Press `Ctrl+/` or `?`, click the sidebar footer shortcuts button, or open Settings → Keyboard shortcuts to browse and search the full in-app reference; see [docs/SHORTCUTS.md](docs/SHORTCUTS.md).
   - Public links: list, create, and revoke download and file-receive links; revocation requires a second confirmation.
 
 - **File tools**
@@ -189,6 +191,22 @@ See [BUILDING.md](docs/BUILDING.md) for the complete walkthrough and troubleshoo
 | `npm run check` | Full gate: lint, tests, frontend build, Rust fmt, clippy, and Rust tests |
 | `npm run clean` | Remove build artifacts and keep `node_modules/` |
 | `npm run clean:all` | Remove build artifacts and `node_modules/` (run `npm ci` afterwards) |
+
+## Keyboard shortcuts
+
+An interactive, searchable shortcuts guide is built into the app (press `Ctrl+/` or `?`, click the shortcuts icon in the sidebar footer, or open Settings → Keyboard shortcuts). Common bindings are summarized below; see [docs/SHORTCUTS.md](docs/SHORTCUTS.md) for the complete list:
+
+| Shortcut | Action | Notes |
+| --- | --- | --- |
+| `Ctrl+/` / `?` | Shortcuts guide | Open or close the in-app shortcuts dialog |
+| `Ctrl+K` / `Ctrl+F` | Cloud search / Filter | `Ctrl+K` opens Cloud search; `Ctrl+F` focuses the view filter or opens search |
+| `Ctrl+1` – `Ctrl+8` | Switch view | Jump to Files, Recent, Sharing, Trash, Sync, Vault, File tools, or Storage |
+| `Ctrl+J` / `Ctrl+,` | Transfers / Settings | Toggle the Transfers panel or Settings dialog |
+| `F5` / `Ctrl+R` | Refresh | Refresh the active workspace view |
+| `Up` / `Down` / `Home` / `End` | Navigate & select | Move selection (hold `Shift` to extend); `Ctrl+A` selects all, `Esc` clears |
+| `Enter` / `Space` | Open / Quick preview | Open folder or preview supported files (also controls preview navigation & zoom) |
+| `Ctrl+Shift+N` / `Ctrl+U` / `Ctrl+D` | Folder / Upload / Download | Create folder, upload files (`Ctrl+Shift+U` for folders), or download selection |
+| `F2` / `Delete` / `Alt+Enter` | Rename / Delete / Properties | Standard file actions; `Ctrl+X/C/V` cut, copy, and paste |
 
 ## Architecture & security boundary
 

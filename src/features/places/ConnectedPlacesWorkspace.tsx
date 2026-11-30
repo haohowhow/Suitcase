@@ -1,5 +1,7 @@
 import { ArrowRight, Cloud, Copy, Database, ExternalLink, HardDrive, RefreshCw } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useLatestRef } from '../../hooks/useLatestRef'
+import { hasOpenDialog, isRefreshShortcut } from '../../shortcuts'
 import { formatStorageMegabytes } from '../../utils/format'
 import type { KoofrMount } from '../../types/backend'
 import { identifyMountProvider } from './mountProviders'
@@ -36,6 +38,20 @@ export function ConnectedPlacesWorkspace({
     }
   }
 
+  const shortcutState = useLatestRef({ loading, onRefresh })
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || hasOpenDialog()) return
+      if (isRefreshShortcut(event)) {
+        event.preventDefault()
+        const s = shortcutState.current
+        if (!s.loading) s.onRefresh()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [shortcutState])
+
   return (
     <main className="workspace places-workspace" aria-label="存储位置">
       <div className="workspace__header">
@@ -50,7 +66,7 @@ export function ConnectedPlacesWorkspace({
             className="icon-button icon-button--bordered"
             type="button"
             aria-label="刷新存储位置"
-            title="刷新"
+            title="刷新 (F5)"
             disabled={loading}
             onClick={onRefresh}
           >

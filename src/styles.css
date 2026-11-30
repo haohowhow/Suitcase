@@ -1988,7 +1988,7 @@ html.floating-window-root #root {
   position: fixed;
   z-index: 80;
   inset: 0 auto auto 0;
-  width: 194px;
+  width: 232px;
   max-height: calc(100vh - 8px);
   overflow: auto;
   transform-origin: top left;
@@ -7789,4 +7789,170 @@ select.input {
   .file-preview-header strong { max-width: 44vw; }
   .file-preview-toolbar { overflow-x: auto; }
   .file-preview-toolbar > i { min-width: 12px; }
+}
+
+/* Keyboard shortcuts */
+.file-context-menu__shortcut {
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  color: var(--subtle);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.modal.modal--shortcuts {
+  width: min(760px, 100%);
+  height: min(640px, calc(100vh - 48px));
+}
+
+.shortcuts-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.shortcuts-toolbar {
+  display: grid;
+  gap: 10px;
+}
+
+.shortcuts-search {
+  width: 100%;
+}
+
+.shortcuts-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.shortcuts-filter-pill {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-recessed);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-micro) ease-out,
+    color var(--motion-micro) ease-out;
+}
+
+.shortcuts-filter-pill:hover {
+  color: var(--text);
+}
+
+.shortcuts-filter-pill--active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
+.shortcuts-group__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  color: var(--text);
+}
+
+.shortcuts-group__header h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.shortcuts-group__header span {
+  color: var(--subtle);
+  font-size: 11.5px;
+}
+
+.shortcuts-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shortcuts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.shortcuts-row__info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shortcuts-row__info strong {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 560;
+}
+
+.shortcuts-row__info > span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.shortcuts-scope {
+  margin-inline-start: 8px;
+  padding: 1px 7px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  color: var(--subtle);
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 500;
+}
+
+.shortcuts-row__keys {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 280px;
+}
+
+.shortcut-chord {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.shortcut-key {
+  min-width: 24px;
+  padding: 2px 7px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.shortcuts-plus,
+.shortcuts-or {
+  color: var(--subtle);
+  font-size: 11px;
+}
+
+.shortcuts-tip {
+  margin: 0;
+  color: var(--subtle);
+  font-size: 11.5px;
 }

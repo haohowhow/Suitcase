@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { KoofrMount } from '../../types/backend'
@@ -196,5 +196,83 @@ describe('VaultWorkspace', () => {
 
     expect(await screen.findByText(/有 2 个项目无法解密/)).not.toBeNull()
     expect(screen.queryByText('此加密文件夹为空')).toBeNull()
+  })
+
+  it('supports keyboard navigation and file operation shortcuts inside an unlocked vault directory', async () => {
+    const user = userEvent.setup()
+    const subEntry = {
+      id: 'entry-secret-pdf',
+      name: 'secret.pdf',
+      entryType: 'file',
+      modified: 0,
+      size: 1024,
+      contentType: 'application/pdf',
+    } as const
+    mocks.listVaultFiles
+      .mockResolvedValueOnce({
+        repoId: lockedVault.id,
+        repoName: lockedVault.name,
+        directoryId: 'dir-sub',
+        breadcrumbs: [
+          { id: 'root', name: lockedVault.name },
+          { id: 'dir-sub', name: 'Subfolder' },
+        ],
+        entries: [subEntry],
+        skippedEntries: 0,
+      })
+      .mockResolvedValue({
+        repoId: lockedVault.id,
+        repoName: lockedVault.name,
+        directoryId: 'root',
+        breadcrumbs: [{ id: 'root', name: lockedVault.name }],
+        entries: [subEntry],
+        skippedEntries: 0,
+      })
+    const onPreview = vi.fn()
+    render(
+      <VaultWorkspace
+        mounts={mounts}
+        defaultMountId="mount-1"
+        defaultParentPath="/"
+        onNotice={vi.fn()}
+        onTransferStarted={vi.fn()}
+        onPreview={onPreview}
+      />,
+    )
+
+    await unlockViaModal(user)
+    await screen.findByText('secret.pdf')
+
+    fireEvent.keyDown(document, { key: 'f', ctrlKey: true })
+    const filter = screen.getByRole('searchbox', { name: '筛选当前加密文件夹' })
+    expect(document.activeElement).toBe(filter)
+    fireEvent.keyDown(filter, { key: 'Escape' })
+    expect(document.activeElement).not.toBe(filter)
+
+    fireEvent.keyDown(document, { key: 'ArrowDown' })
+    expect(screen.getByRole('checkbox', { name: '取消选择 secret.pdf' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.keyDown(document, { code: 'Space', key: ' ' })
+    expect(onPreview).toHaveBeenCalledWith(lockedVault.id, subEntry, expect.any(Function))
+
+    fireEvent.keyDown(document, { key: 'F2' })
+    expect(screen.getByRole('dialog', { name: '重命名加密项目' })).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: '取消' }))
+
+    fireEvent.keyDown(document, { key: 'Delete' })
+    expect(screen.getByRole('dialog', { name: '确认删除' })).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: '取消' }))
+
+    fireEvent.keyDown(document, { key: 'n', ctrlKey: true, shiftKey: true })
+    expect(screen.getByRole('dialog', { name: '新建加密文件夹' })).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: '取消' }))
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.getByRole('checkbox', { name: '选择 secret.pdf' }).getAttribute('aria-checked')).toBe('false')
+
+    fireEvent.keyDown(document, { key: 'F5' })
+    fireEvent.keyDown(document, { key: 'Backspace' })
+    await waitFor(() => {
+      expect(mocks.listVaultFiles).toHaveBeenCalledWith(lockedVault.id, 'root')
+    })
   })
 })

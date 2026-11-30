@@ -6,6 +6,10 @@ export interface FileMenuAction {
   run: () => void
   disabled?: boolean
   danger?: boolean
+  /** Shortcut hint shown on the right; hidden from assistive technology. */
+  shortcut?: string
+  /** Set for Chinese hint text (for example "空格") that the UI translation may rewrite. */
+  shortcutTranslatable?: boolean
 }
 
 interface FileContextMenuProps {
@@ -71,6 +75,10 @@ export function FileContextMenu({ x, y, actions, onClose }: FileContextMenuProps
             action.run()
           }}>
           {action.icon}{action.label}
+          {action.shortcut ? (
+            <kbd className="file-context-menu__shortcut" aria-hidden="true"
+              translate={action.shortcutTranslatable ? undefined : 'no'}>{action.shortcut}</kbd>
+          ) : null}
         </button>
       ))}
     </div>

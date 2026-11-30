@@ -120,4 +120,25 @@ describe('translateUiText', () => {
       'Cannot reach Koofr. Check your network and try again.',
     )
   })
+
+  it('translates parenthetical shortcut tooltips and restores them to Chinese', () => {
+    const root = mount(
+      '<button title="设置 (Ctrl+,)">设置</button>'
+      + '<button title="预览 (空格)">预览</button>'
+      + '<button title="我的文件 (Ctrl+1)">我的文件</button>',
+    )
+
+    const stopEn = installRuntimeTranslations(root, 'enUs')
+    const buttons = root.querySelectorAll('button')
+    expect(buttons[0].getAttribute('title')).toBe('Settings (Ctrl+,)')
+    expect(buttons[1].getAttribute('title')).toBe('Preview (Space)')
+    expect(buttons[2].getAttribute('title')).toBe('My files (Ctrl+1)')
+    stopEn()
+
+    const stopZh = installRuntimeTranslations(root, 'zhCn')
+    expect(buttons[0].getAttribute('title')).toBe('设置 (Ctrl+,)')
+    expect(buttons[1].getAttribute('title')).toBe('预览 (空格)')
+    expect(buttons[2].getAttribute('title')).toBe('我的文件 (Ctrl+1)')
+    stopZh()
+  })
 })

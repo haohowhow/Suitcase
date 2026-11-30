@@ -309,4 +309,102 @@ describe('FilePreviewModal', () => {
     expect(safe).not.toContain('evil.test')
     expect(safe).toContain('url(#local)')
   })
+
+  it('supports Ctrl+S download, Space close, and image zoom/fit/rotate shortcuts', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 206,
+        headers: { 'Content-Range': 'bytes 0-2/3' },
+      }),
+    )
+    const createObjectURL = vi.fn(() => 'blob:preview-shortcuts')
+    const revokeObjectURL = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL })
+    const onClose = vi.fn()
+    const onDownload = vi.fn()
+    const imageInfo: FilePreviewInfo = {
+      ...video,
+      fileSize: 3,
+      kind: 'image',
+      contentType: 'image/png',
+      limits: { maxBytes: 100 * 1024 * 1024, textBytes: null, maxPixels: 80_000_000 },
+    }
+    const rendered = render(<FilePreviewModal previewInfo={imageInfo} fileName="photo.png" onClose={onClose} onDownload={onDownload} />)
+    const img = await screen.findByRole('img', { name: 'photo.png' })
+
+    fireEvent.keyDown(document, { key: 's', ctrlKey: true })
+    expect(onDownload).toHaveBeenCalledOnce()
+
+    fireEvent.keyDown(document, { key: '+' })
+    expect(screen.getByText('110%')).not.toBeNull()
+    fireEvent.keyDown(document, { key: '-' })
+    expect(screen.getByText('100%')).not.toBeNull()
+    fireEvent.keyDown(document, { key: 'r' })
+    expect(img.getAttribute('style')).toContain('rotate(90deg)')
+    fireEvent.keyDown(document, { key: '1' })
+    expect(img.className).not.toContain('image-preview__image--fit')
+    fireEvent.keyDown(document, { key: '0' })
+    expect(img.className).toContain('image-preview__image--fit')
+
+    fireEvent.keyDown(document.body, { code: 'Space', key: ' ' })
+    expect(onClose).toHaveBeenCalledOnce()
+
+    rendered.unmount()
+    fetchMock.mockRestore()
+  })
+
+  it('supports PDF navigation/zoom shortcuts only outside editable inputs and Alt+Z wrap in text preview', async () => {
+    const getPage = vi.fn().mockResolvedValue({
+      getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale }),
+      render: () => ({ promise: Promise.resolve(), cancel: vi.fn() }),
+    })
+    vi.mocked(getDocument).mockReturnValue({
+      promise: Promise.resolve({ numPages: 3, getPage }),
+      destroy: vi.fn().mockResolvedValue(undefined),
+    } as never)
+    const pdfInfo: FilePreviewInfo = {
+      ...video,
+      kind: 'pdf',
+      contentType: 'application/pdf',
+      decoder: 'pdfjs',
+    }
+    const pdfRendered = render(<FilePreviewModal previewInfo={pdfInfo} fileName="report.pdf" onClose={vi.fn()} onDownload={vi.fn()} />)
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '下一页' }).disabled).toBe(false))
+
+    fireEvent.keyDown(document, { key: 'ArrowRight' })
+    expect(await screen.findByLabelText('PDF 第 2 页')).not.toBeNull()
+    fireEvent.keyDown(document, { key: 'ArrowLeft' })
+    expect(await screen.findByLabelText('PDF 第 1 页')).not.toBeNull()
+    fireEvent.keyDown(document, { key: '+' })
+    expect(screen.getByText('125%')).not.toBeNull()
+    fireEvent.keyDown(document, { key: '-' })
+    expect(screen.getByText('100%')).not.toBeNull()
+
+    const pageInput = screen.getByRole('spinbutton', { name: '页码' })
+    fireEvent.keyDown(pageInput, { key: 'ArrowRight' })
+    expect(screen.getByLabelText('PDF 第 1 页')).not.toBeNull()
+    pdfRendered.unmount()
+
+    const read = vi.spyOn(koofr, 'readPreviewText').mockResolvedValue({
+      text: 'hello world',
+      encoding: 'UTF-8',
+      truncated: false,
+      hadDecodeErrors: false,
+    })
+    const textInfo: FilePreviewInfo = {
+      ...video,
+      kind: 'text',
+      contentType: 'text/plain',
+      decoder: 'text',
+      limits: { maxBytes: null, textBytes: 5 * 1024 * 1024, maxPixels: null },
+    }
+    render(<FilePreviewModal previewInfo={textInfo} fileName="notes.txt" onClose={vi.fn()} onDownload={vi.fn()} />)
+    const pre = await screen.findByText('hello world')
+    expect(pre.className).toContain('text-preview-content--wrap')
+    fireEvent.keyDown(document, { key: 'z', altKey: true })
+    expect(pre.className).not.toContain('text-preview-content--wrap')
+    read.mockRestore()
+    vi.restoreAllMocks()
+  })
 })
