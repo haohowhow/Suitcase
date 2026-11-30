@@ -9,9 +9,9 @@ use crate::{
     error::{AppError, CommandError},
     file_ops::{
         LocalDownloadPath, LocalUploadPath, MountId, RemoteName, RemotePath, local_path_key,
-        safe_suggested_file_name,
+        safe_suggested_file_name, validate_download_parent,
     },
-    koofr_api::{FileInfo, LocatedFile, Mount, SessionInfo, TrashList},
+    koofr_api::{FileInfo, LocatedFile, Mount, SearchPage, SessionInfo, TrashList},
     local_access::LocalFileSelection,
     local_open,
     logging::LogConfig,
@@ -398,6 +398,17 @@ pub async fn select_work_directory(
         .map(str::to_owned)
         .map(Some)
         .ok_or_else(|| CommandError::from(AppError::InvalidInput("settings directory")))
+}
+
+#[tauri::command]
+pub async fn validate_download_directory(
+    state: State<'_, AppState>,
+    download_directory: String,
+) -> CommandResult<()> {
+    transfer::current_owner(&state.api).await?;
+    validate_download_parent(&PathBuf::from(download_directory))
+        .await
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -1042,6 +1053,26 @@ pub async fn list_files(
 }
 
 #[tauri::command]
+pub async fn search_files(
+    state: State<'_, AppState>,
+    query: String,
+    mount_id: Option<String>,
+    folder: Option<String>,
+    offset: u32,
+) -> CommandResult<SearchPage> {
+    let mount = mount_id.map(MountId::parse).transpose()?;
+    let folder = folder.map(RemotePath::parse).transpose()?;
+    if folder.is_some() && mount.is_none() {
+        return Err(AppError::InvalidInput("search folder requires a mount").into());
+    }
+    state
+        .api
+        .search_files(&query, mount.as_ref(), folder.as_ref(), offset)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
 pub async fn list_recent(
     state: State<'_, AppState>,
     refresh: bool,
@@ -1212,6 +1243,15 @@ async fn relocate_entry(
     let destination = destination_directory
         .join(&name)
         .map_err(CommandError::from)?;
+    if mount_id.as_str() == destination_mount_id.as_str()
+        && (destination.as_str() == path.as_str()
+            || destination
+                .as_str()
+                .strip_prefix(path.as_str())
+                .is_some_and(|suffix| suffix.starts_with('/')))
+    {
+        return Err(AppError::Conflict.into());
+    }
     let result = if is_move {
         state
             .api

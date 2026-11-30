@@ -1,9 +1,12 @@
 import { Download, FolderOpen } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Modal } from '../../components/Modal'
+import type { DownloadConflictStrategy } from '../../types/backend'
 
 interface DownloadDestinationDialogProps {
   readonly fileName: string
+  readonly itemCount?: number
+  readonly conflictStrategy?: DownloadConflictStrategy
   readonly initialDirectory: string
   readonly initialAskEveryTime: boolean
   readonly busy: boolean
@@ -15,6 +18,8 @@ interface DownloadDestinationDialogProps {
 
 export function DownloadDestinationDialog({
   fileName,
+  itemCount = 1,
+  conflictStrategy,
   initialDirectory,
   initialAskEveryTime,
   busy,
@@ -66,7 +71,9 @@ export function DownloadDestinationDialog({
         <span className="download-dialog__icon"><Download aria-hidden="true" /></span>
         <span>
           <small>即将下载</small>
-          <strong translate="no" title={fileName}>{fileName}</strong>
+          {itemCount === 1
+            ? <strong translate="no" title={fileName}>{fileName}</strong>
+            : <strong>{itemCount} 个项目</strong>}
         </span>
       </div>
       <div className="path-field modal-field--spaced">
@@ -105,7 +112,9 @@ export function DownloadDestinationDialog({
         </p>
       ) : (
         <p className="field-message" id="download-directory-hint">
-          文件重名时会自动保留两份，不会覆盖已有内容。
+          {itemCount > 1 && conflictStrategy && conflictStrategy !== 'rename'
+            ? '重名项目会保留在队列中供查看，其他项目继续下载。'
+            : '文件重名时会自动保留两份，不会覆盖已有内容。'}
         </p>
       )}
       <div className="download-dialog__preference">

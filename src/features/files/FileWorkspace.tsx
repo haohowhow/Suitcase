@@ -1,27 +1,37 @@
 import {
   ArrowDown,
   ArrowDownToLine,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Check,
   ChevronRight,
+  ClipboardPaste,
   Copy,
   Eye,
   FileText,
   Folder,
   FolderInput,
   FolderPlus,
+  Info,
+  Minus,
   Pencil,
   RefreshCw,
   Search,
+  Scissors,
   Share2,
   Trash2,
+  X,
 } from 'lucide-react'
-import { memo, useDeferredValue, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { FileTypeIcon } from '../../components/FileTypeIcon'
+import { Modal } from '../../components/Modal'
 import { isPreviewableFile } from '../../preview'
 import type { KoofrMount, RemoteFile } from '../../types/backend'
 import type { UploadMode } from '../../types/files'
 import { UploadModeMenu } from './UploadModeMenu'
+import { FileContextMenu, type FileMenuAction } from './FileContextMenu'
+import { useFileDragSelection } from './useFileDragSelection'
 import {
   fileKind,
   formatBytes,
@@ -46,13 +56,23 @@ interface FileWorkspaceProps {
   onRefresh: () => void
   onCreateFolder: () => void
   onUpload: (mode: UploadMode) => void
-  onDownload: (file: RemoteFile) => void
+  onDownload: (file: RemoteFile | RemoteFile[]) => void
   onPreview: (file: RemoteFile) => void
   onShare: (file: RemoteFile) => void
   onRename: (file: RemoteFile) => void
   onMove: (files: RemoteFile[]) => void
   onCopy?: (files: RemoteFile[]) => void
   onDelete: (files: RemoteFile[]) => void
+  onSearch?: () => void
+  canGoBack?: boolean
+  canGoForward?: boolean
+  onHistory?: (direction: -1 | 1) => void
+  clipboard?: {
+    canPaste: boolean
+    cutPaths: ReadonlySet<string>
+    stage: (files: RemoteFile[], mode: 'cut' | 'copy') => void
+    paste: () => void
+  }
 }
 
 const EMPTY_SELECTION = new Set<string>()
@@ -88,20 +108,32 @@ export const FileWorkspace = memo(function FileWorkspace({
   onMove,
   onCopy,
   onDelete,
+  onSearch,
+  canGoBack,
+  canGoForward,
+  onHistory,
+  clipboard,
 }: FileWorkspaceProps) {
-  const [query, setQuery] = useState('')
+  const [address, setAddress] = useState<{ scope: string; value: string } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ scope: string; x: number; y: number; files: RemoteFile[] } | null>(null)
+  const [properties, setProperties] = useState<RemoteFile | null>(null)
   const [sortKey, setSortKey] = useState<SortKey>('name')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
+  const scope = `${activeMountId}:${path}`
   const [selection, setSelection] = useState<{ scope: string; ids: Set<string>; anchor: string | null }>({
-    scope: '',
+    scope,
     ids: EMPTY_SELECTION,
     anchor: null,
   })
-  const deferredQuery = useDeferredValue(query)
-  const scope = `${activeMountId}:${path}`
+  if (selection.scope !== scope) {
+    setSelection({ scope, ids: EMPTY_SELECTION, anchor: null })
+  }
   const selectedIds = selection.scope === scope ? selection.ids : EMPTY_SELECTION
-  const anchorId = selection.scope === scope ? selection.anchor : null
   const activeMount = mounts.find((mount) => mount.id === activeMountId)
+  const currentMenu = contextMenu?.scope === scope ? contextMenu : null
+  const currentAddress = address?.scope === scope ? address : null
+  const closeContextMenu = useCallback(() => setContextMenu(null), [])
+  const clearSelection = useCallback(() => setSelection({ scope, ids: EMPTY_SELECTION, anchor: null }), [scope])
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -113,12 +145,8 @@ export const FileWorkspace = memo(function FileWorkspace({
   }
 
   const visibleFiles = useMemo(() => {
-    const normalizedQuery = deferredQuery.trim().toLocaleLowerCase('zh-CN')
-    const matches = normalizedQuery
-      ? files.filter((file) => file.name.toLocaleLowerCase('zh-CN').includes(normalizedQuery))
-      : files
     const direction = sortDir === 'asc' ? 1 : -1
-    return [...matches].sort((left, right) => {
+    return [...files].sort((left, right) => {
       const directoryOrder = Number(isDirectory(right)) - Number(isDirectory(left))
       if (directoryOrder !== 0) return directoryOrder
       if (sortKey === 'modified') {
@@ -130,61 +158,65 @@ export const FileWorkspace = memo(function FileWorkspace({
       }
       return left.name.localeCompare(right.name, 'zh-CN', { numeric: true }) * direction
     })
-  }, [deferredQuery, files, sortDir, sortKey])
+  }, [files, sortDir, sortKey])
 
   const selectedFiles = useMemo(
     () => files.filter((file) => selectedIds.has(file.path)),
     [files, selectedIds],
   )
 
-  const toggleSelection = (id: string) => {
+  const selectItem = (id: string, event: ReactMouseEvent, fromCheckbox = false) => {
+    const additive = fromCheckbox || event.ctrlKey || event.metaKey
+    const extend = event.shiftKey
     setSelection((current) => {
-      const next = new Set(current.scope === scope ? current.ids : EMPTY_SELECTION)
+      if (extend && current.anchor) {
+        const start = visibleFiles.findIndex((file) => file.path === current.anchor)
+        const end = visibleFiles.findIndex((file) => file.path === id)
+        if (start >= 0 && end >= 0) {
+          const next = new Set(additive ? current.ids : EMPTY_SELECTION)
+          const remove = fromCheckbox && current.ids.has(id)
+          for (let index = Math.min(start, end); index <= Math.max(start, end); index += 1) {
+            const path = visibleFiles[index].path
+            if (remove) next.delete(path)
+            else next.add(path)
+          }
+          return { scope, ids: next, anchor: current.anchor }
+        }
+      }
+      if (!additive) return { scope, ids: new Set([id]), anchor: id }
+      const next = new Set(current.ids)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return { scope, ids: next, anchor: id }
     })
   }
 
-  const selectRow = (id: string, event: ReactMouseEvent) => {
-    if (event.shiftKey && anchorId) {
-      const startIndex = visibleFiles.findIndex((file) => file.path === anchorId)
-      const endIndex = visibleFiles.findIndex((file) => file.path === id)
-      if (startIndex !== -1 && endIndex !== -1) {
-        const [from, to] = startIndex <= endIndex ? [startIndex, endIndex] : [endIndex, startIndex]
-        const next = new Set(event.ctrlKey || event.metaKey ? selectedIds : EMPTY_SELECTION)
-        for (let index = from; index <= to; index += 1) {
-          next.add(visibleFiles[index].path)
-        }
-        setSelection({ scope, ids: next, anchor: anchorId })
-        return
-      }
-    }
-    if (event.ctrlKey || event.metaKey) {
-      toggleSelection(id)
-      return
-    }
-    setSelection({ scope, ids: new Set([id]), anchor: id })
-  }
-
-  const allVisibleSelected = visibleFiles.length > 0
-    && visibleFiles.every((file) => selectedIds.has(file.path))
-  const toggleAll = () => {
-    setSelection((current) => {
-      const next = new Set(current.scope === scope ? current.ids : EMPTY_SELECTION)
-      visibleFiles.forEach((file) => {
-        if (allVisibleSelected) next.delete(file.path)
-        else next.add(file.path)
-      })
-      return { scope, ids: next, anchor: null }
+  const allVisibleSelected = visibleFiles.length > 0 && selectedFiles.length === visibleFiles.length
+  const selectAll = useCallback(() => {
+    setSelection({
+      scope,
+      ids: new Set(visibleFiles.map((file) => file.path)),
+      anchor: visibleFiles[0]?.path ?? null,
     })
-  }
+  }, [scope, visibleFiles])
 
   const singleSelection = selectedFiles.length === 1 ? selectedFiles[0] : null
+  const previewableSelection = singleSelection && isPreviewableFile(singleSelection) ? singleSelection : null
+  const canModify = Boolean(activeMountId) && !loading && !error
+  const dragSelection = useFileDragSelection(scope, visibleFiles, selectedIds, canModify && !currentMenu, (ids) => {
+    setSelection({ scope, ids, anchor: visibleFiles.find((file) => ids.has(file.path))?.path ?? null })
+  })
+  const displayedSelection = dragSelection.preview ?? selectedIds
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target
+      if (event.defaultPrevented || document.querySelector('dialog[open]') || currentMenu) return
+      if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && onHistory) {
+        event.preventDefault()
+        onHistory(event.key === 'ArrowLeft' ? -1 : 1)
+        return
+      }
       if (
         target instanceof HTMLInputElement
         || target instanceof HTMLTextAreaElement
@@ -193,16 +225,17 @@ export const FileWorkspace = memo(function FileWorkspace({
       ) {
         return
       }
-      if (document.querySelector('dialog[open]')) return
-
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+      const shortcut = (event.ctrlKey || event.metaKey) && !event.altKey ? event.key.toLowerCase() : ''
+      if (shortcut === 'l' && activeMountId) {
+        event.preventDefault()
+        setAddress({ scope, value: path })
+      } else if (shortcut === 'a') {
         if (visibleFiles.length === 0) return
         event.preventDefault()
-        setSelection({
-          scope,
-          ids: new Set(visibleFiles.map((file) => file.path)),
-          anchor: visibleFiles[0]?.path ?? null,
-        })
+        selectAll()
+      } else if (event.key === 'Escape' && selectedFiles.length > 0) {
+        event.preventDefault()
+        clearSelection()
       } else if (event.key === 'F2' && singleSelection) {
         event.preventDefault()
         onRename(singleSelection)
@@ -212,23 +245,117 @@ export const FileWorkspace = memo(function FileWorkspace({
       } else if (event.key === 'Backspace' && path !== '/') {
         event.preventDefault()
         onNavigate(parentDirectory(path))
+      } else if ((shortcut === 'c' || shortcut === 'x') && canModify && clipboard && selectedFiles.length) {
+        if (shortcut === 'c' && window.getSelection()?.toString()) return
+        event.preventDefault()
+        clipboard.stage(selectedFiles, shortcut === 'x' ? 'cut' : 'copy')
+      } else if (shortcut === 'v' && canModify && clipboard?.canPaste) {
+        event.preventDefault()
+        clipboard.paste()
+      } else if (event.code === 'Space' && previewableSelection &&
+        (!event.ctrlKey && !event.metaKey && !event.altKey) &&
+        (!(target instanceof HTMLButtonElement) || target.classList.contains('file-name'))) {
+        event.preventDefault()
+        if (!event.repeat) onPreview(previewableSelection)
+      } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+        const rect = target instanceof HTMLElement ? target.getBoundingClientRect() : null
+        event.preventDefault()
+        setContextMenu({ scope, x: rect?.left ?? 0, y: rect?.bottom ?? 0, files: selectedFiles })
+      }
+    }
+    const handleMouseHistory = (event: MouseEvent) => {
+      if ((event.button !== 3 && event.button !== 4) || !onHistory) return
+      event.preventDefault()
+      if (event.type === 'mousedown' && !document.querySelector('dialog[open]')) {
+        closeContextMenu()
+        onHistory(event.button === 3 ? -1 : 1)
       }
     }
     document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onDelete, onNavigate, onRename, path, scope, selectedFiles, singleSelection, visibleFiles])
-  const previewableSelection = singleSelection && isPreviewableFile(singleSelection)
-    ? singleSelection
-    : null
-  const downloadableSelection = singleSelection
+    document.addEventListener('mousedown', handleMouseHistory)
+    document.addEventListener('auxclick', handleMouseHistory)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      document.removeEventListener('mousedown', handleMouseHistory)
+      document.removeEventListener('auxclick', handleMouseHistory)
+    }
+  }, [activeMountId, canModify, clearSelection, clipboard, closeContextMenu, currentMenu, onDelete, onHistory, onNavigate, onPreview, onRename, path, previewableSelection, scope, selectAll, selectedFiles, singleSelection, visibleFiles.length])
+
+  const openItem = (file: RemoteFile) => {
+    if (isDirectory(file)) onNavigate(file.path)
+    else if (isPreviewableFile(file)) onPreview(file)
+    else onDownload(file)
+  }
+
+  const downloadSelection = (targets: RemoteFile[]) => onDownload(targets.length === 1 ? targets[0] : targets)
+
+  const showContextMenu = (event: ReactMouseEvent, file?: RemoteFile) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const targets = !file ? [] : selectedIds.has(file.path) ? selectedFiles : [file]
+    if (file && !selectedIds.has(file.path)) {
+      setSelection({ scope, ids: new Set([file.path]), anchor: file.path })
+    }
+    setContextMenu({ scope, x: event.clientX, y: event.clientY, files: targets })
+  }
+
+  const menuActions = (targets: RemoteFile[]): FileMenuAction[] => {
+    const single = targets.length === 1 ? targets[0] : null
+    const actions: FileMenuAction[] = []
+    if (single && isDirectory(single)) {
+      actions.push({ label: '打开', icon: <Folder size={15} />, run: () => onNavigate(single.path) })
+    } else if (single && isPreviewableFile(single)) {
+      actions.push({ label: '预览', icon: <Eye size={15} />, run: () => onPreview(single) })
+    }
+    if (targets.length) {
+      actions.push({ label: '下载', icon: <ArrowDownToLine size={15} />, run: () => downloadSelection(targets) })
+      if (single) {
+        actions.push(
+          { label: '分享', icon: <Share2 size={15} />, run: () => onShare(single) },
+          { label: '重命名', icon: <Pencil size={15} />, run: () => onRename(single) },
+        )
+      }
+      if (clipboard) {
+        actions.push(
+          { label: '剪切', icon: <Scissors size={15} />, run: () => clipboard.stage(targets, 'cut') },
+          { label: '复制', icon: <Copy size={15} />, run: () => clipboard.stage(targets, 'copy') },
+        )
+      }
+      actions.push({ label: '移动到…', icon: <FolderInput size={15} />, run: () => onMove(targets) })
+      if (onCopy) actions.push({ label: '复制到…', icon: <Copy size={15} />, run: () => onCopy(targets) })
+      if (single) actions.push({ label: '属性', icon: <Info size={15} />, run: () => setProperties(single) })
+      actions.push({ label: '删除', icon: <Trash2 size={15} />, run: () => onDelete(targets), danger: true })
+      return actions
+    }
+    if (clipboard) actions.push({
+      label: '粘贴', icon: <ClipboardPaste size={15} />, run: clipboard.paste, disabled: !canModify || !clipboard.canPaste,
+    })
+    actions.push(
+      { label: '新建文件夹', icon: <FolderPlus size={15} />, run: onCreateFolder, disabled: !canModify },
+      { label: '上传文件', icon: <FolderInput size={15} />, run: () => onUpload('compatible'), disabled: !canModify },
+      { label: '上传文件夹', icon: <FolderInput size={15} />, run: () => onUpload('folder'), disabled: !canModify },
+      { label: '刷新当前文件夹', icon: <RefreshCw size={15} />, run: onRefresh, disabled: loading },
+    )
+    return actions
+  }
   const crumbs = pathCrumbs(path)
   const syncedText = lastSyncedAt
     ? `更新于 ${lastSyncedAt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
     : '尚未更新'
 
   return (
-    <main className="workspace">
+    <main className="workspace" onContextMenu={(event) => {
+      if (event.target instanceof Element && event.target.closest('.file-list, .workspace__heading-row')) {
+        showContextMenu(event)
+      }
+    }}>
       <div className="workspace__topbar workspace__topbar--files">
+        <div className="history-buttons">
+          <button type="button" className="icon-button" aria-label="后退" title="后退 (Alt+←)"
+            disabled={!canGoBack} onClick={() => onHistory?.(-1)}><ArrowLeft size={16} /></button>
+          <button type="button" className="icon-button" aria-label="前进" title="前进 (Alt+→)"
+            disabled={!canGoForward} onClick={() => onHistory?.(1)}><ArrowRight size={16} /></button>
+        </div>
         <nav className="breadcrumb" aria-label="当前文件夹路径">
           <select
             className="mount-select"
@@ -239,29 +366,47 @@ export const FileWorkspace = memo(function FileWorkspace({
           >
             {mounts.map((mount) => <option translate="no" value={mount.id} key={mount.id}>{mount.name}</option>)}
           </select>
-          <span>/</span>
-          <button type="button" onClick={() => onNavigate('/')} disabled={path === '/'}>根目录</button>
-          {crumbs.map((crumb) => (
-            <span className="breadcrumb__segment" key={crumb.path}>
+          {currentAddress ? (
+            <form className="breadcrumb__form" onSubmit={(event) => {
+              event.preventDefault()
+              const next = currentAddress.value
+              if (!next.startsWith('/')) return
+              setAddress(null)
+              onNavigate(next.length > 1 ? next.replace(/\/+$/, '') || '/' : next)
+            }}>
+              <input autoFocus value={currentAddress.value} aria-label="文件夹路径" required pattern="/.*"
+                onFocus={(event) => event.currentTarget.select()}
+                onBlur={() => setAddress(null)}
+                onChange={(event) => setAddress({ scope, value: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') setAddress(null)
+                }} />
+            </form>
+          ) : (
+            <>
               <span>/</span>
-              <button translate="no" type="button" onClick={() => onNavigate(crumb.path)} disabled={crumb.path === path}>
-                {crumb.label}
-              </button>
-            </span>
-          ))}
+              <button type="button" aria-current={path === '/' ? 'location' : undefined} onClick={() =>
+                path === '/' ? setAddress({ scope, value: path }) : onNavigate('/')}>根目录</button>
+              {crumbs.map((crumb) => (
+                <span className="breadcrumb__segment" key={crumb.path}>
+                  <span>/</span>
+                  <button translate="no" type="button" aria-current={crumb.path === path ? 'location' : undefined}
+                    onClick={() => crumb.path === path ? setAddress({ scope, value: path }) : onNavigate(crumb.path)}>
+                    {crumb.label}
+                  </button>
+                </span>
+              ))}
+              <button className="breadcrumb__edit" type="button" aria-label="输入路径" title="输入路径 (Ctrl+L)"
+                disabled={!activeMountId} onClick={() => setAddress({ scope, value: path })}><Pencil size={13} /></button>
+            </>
+          )}
         </nav>
-        <label className="search-box">
-          <Search size={15} strokeWidth={1.8} />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="筛选当前文件夹"
-            aria-label="筛选当前文件夹"
-          />
-        </label>
+        <button className="search-box workspace-search" type="button" onClick={onSearch} disabled={!onSearch}
+          aria-keyshortcuts="Control+K">
+          <Search size={15} strokeWidth={1.8} /><span>搜索云端文件</span><kbd aria-hidden="true">Ctrl+K</kbd>
+        </button>
         <div className="top-actions">
-          <UploadModeMenu disabled={!activeMountId || loading} onSelect={onUpload} />
+          <UploadModeMenu disabled={!canModify} onSelect={onUpload} />
           <button
             className="secondary-button"
             type="button"
@@ -284,51 +429,75 @@ export const FileWorkspace = memo(function FileWorkspace({
         </header>
 
         {selectedFiles.length > 0 ? (
-          <div className="selection-toolbar" aria-label="所选文件操作">
-            <strong>{selectedFiles.length}</strong><span>已选中</span><i />
-            <button type="button" disabled={!downloadableSelection} onClick={() => downloadableSelection && onDownload(downloadableSelection)}>
-              <ArrowDownToLine size={15} strokeWidth={1.8} />下载
+          <div className="selection-toolbar selection-toolbar--workspace" role="group" aria-label="所选文件操作">
+            <strong>{selectedFiles.length}</strong><span>已选中</span>
+            <button className="selection-toolbar__clear" type="button" onClick={clearSelection} title="清除选择 (Esc)">
+              <X size={14} aria-hidden="true" />清除选择
             </button>
-            <button type="button" disabled={!previewableSelection} onClick={() => previewableSelection && onPreview(previewableSelection)}>
-              <Eye size={15} strokeWidth={1.8} />预览
-            </button>
-            <button type="button" disabled={!singleSelection} onClick={() => singleSelection && onShare(singleSelection)}>
-              <Share2 size={15} strokeWidth={1.8} />分享
-            </button>
-            <button type="button" disabled={!singleSelection} onClick={() => singleSelection && onRename(singleSelection)}>
-              <Pencil size={15} strokeWidth={1.8} />重命名
-            </button>
-            <button type="button" onClick={() => onMove(selectedFiles)}>
-              <FolderInput size={15} strokeWidth={1.8} />移动
-            </button>
-            {onCopy ? (
-              <button type="button" onClick={() => onCopy(selectedFiles)}>
-                <Copy size={15} strokeWidth={1.8} />复制
+            <i aria-hidden="true" />
+            <div className="selection-toolbar__actions">
+              <button type="button" onClick={() => downloadSelection(selectedFiles)}>
+                <ArrowDownToLine size={15} strokeWidth={1.8} />下载
               </button>
-            ) : null}
-            <button className="selection-action--danger" type="button" onClick={() => onDelete(selectedFiles)}>
-              <Trash2 size={15} strokeWidth={1.8} />删除
-            </button>
+              {previewableSelection && (
+                <button type="button" onClick={() => onPreview(previewableSelection)}>
+                  <Eye size={15} strokeWidth={1.8} />预览
+                </button>
+              )}
+              {singleSelection && (
+                <>
+                  <button type="button" onClick={() => onShare(singleSelection)}>
+                    <Share2 size={15} strokeWidth={1.8} />分享
+                  </button>
+                  <button type="button" onClick={() => onRename(singleSelection)}>
+                    <Pencil size={15} strokeWidth={1.8} />重命名
+                  </button>
+                </>
+              )}
+              <button type="button" onClick={() => onMove(selectedFiles)}>
+                <FolderInput size={15} strokeWidth={1.8} />移动
+              </button>
+              {onCopy && (
+                <button type="button" onClick={() => onCopy(selectedFiles)}>
+                  <Copy size={15} strokeWidth={1.8} />复制
+                </button>
+              )}
+              <button className="selection-action--danger" type="button" onClick={() => onDelete(selectedFiles)}>
+                <Trash2 size={15} strokeWidth={1.8} />删除
+              </button>
+            </div>
           </div>
         ) : null}
       </div>
 
       <section
-        className={`file-list${selectedFiles.length > 0 ? ' file-list--has-selection' : ''}`}
+        className="file-list file-list--workspace"
         role="grid"
         aria-label="文件列表"
         aria-busy={loading}
+        aria-multiselectable="true"
+        onPointerDown={dragSelection.onPointerDown}
+        onClickCapture={dragSelection.onClickCapture}
+        onClick={(event) => {
+          if (selectedFiles.length && event.target instanceof Element && !event.target.closest('.file-row, button')) {
+            clearSelection()
+          }
+        }}
+        onScroll={closeContextMenu}
       >
+        <div ref={dragSelection.frameRef} className="file-selection-frame" aria-hidden="true" hidden />
         <div className="file-row file-row--header" role="row">
           <button
-            className={`checkbox${allVisibleSelected ? ' checkbox--checked' : ''}`}
+            className={`checkbox${selectedFiles.length ? ' checkbox--checked' : ''}`}
             type="button"
             role="checkbox"
-            aria-checked={allVisibleSelected}
-            onClick={toggleAll}
-            aria-label="全选当前文件"
+            aria-checked={allVisibleSelected ? true : selectedFiles.length > 0 ? 'mixed' : false}
+            onClick={allVisibleSelected ? clearSelection : selectAll}
+            aria-label={allVisibleSelected ? '取消全选' : '全选当前项目'}
+            disabled={visibleFiles.length === 0}
           >
-            {allVisibleSelected ? <Check size={12} strokeWidth={2.4} /> : null}
+            {allVisibleSelected ? <Check size={12} strokeWidth={2.4} /> :
+              selectedFiles.length > 0 ? <Minus size={12} strokeWidth={2.4} /> : null}
           </button>
           <span role="columnheader" aria-sort={sortKey === 'name' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
             <button
@@ -380,17 +549,24 @@ export const FileWorkspace = memo(function FileWorkspace({
 
         {visibleFiles.map((file) => {
           const kind = fileKind(file)
-          const selected = selectedIds.has(file.path)
+          const selected = displayedSelection.has(file.path)
           const directory = isDirectory(file)
           const previewable = isPreviewableFile(file)
           return (
-            <div className={`file-row${selected ? ' file-row--selected' : ''}`} role="row" aria-selected={selected} key={file.path}>
+            <div className={`file-row${selected ? ' file-row--selected' : ''}${clipboard?.cutPaths.has(file.path) ? ' file-row--cut' : ''}`}
+              role="row" aria-selected={selected} key={file.path} data-selection-path={file.path}
+              onContextMenu={(event) => showContextMenu(event, file)}
+              onClick={(event) => {
+                if (event.target instanceof Element && event.target.closest('button')) return
+                selectItem(file.path, event)
+                event.currentTarget.querySelector<HTMLButtonElement>('.file-name')?.focus({ preventScroll: true })
+              }}>
               <button
                 className={`checkbox${selected ? ' checkbox--checked' : ''}`}
                 type="button"
                 role="checkbox"
                 aria-checked={selected}
-                onClick={() => toggleSelection(file.path)}
+                onClick={(event) => selectItem(file.path, event, true)}
                 aria-label={`${selected ? '取消选择' : '选择'} ${file.name}`}
               >
                 {selected ? <Check size={12} strokeWidth={2.4} /> : null}
@@ -398,13 +574,15 @@ export const FileWorkspace = memo(function FileWorkspace({
               <button
                 className="file-name file-name--button"
                 type="button"
-                onDoubleClick={directory ? undefined : () => (previewable ? onPreview(file) : onDownload(file))}
-                onClick={(event) => {
-                  if (directory && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-                    onNavigate(file.path)
-                    return
+                onClick={(event) => selectItem(file.path, event)}
+                onDoubleClick={(event) => {
+                  if (!event.ctrlKey && !event.metaKey && !event.shiftKey) openItem(file)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                    event.preventDefault()
+                    if (!event.repeat) openItem(file)
                   }
-                  selectRow(file.path, event)
                 }}
               >
                 <FileTypeIcon kind={kind} />
@@ -454,12 +632,26 @@ export const FileWorkspace = memo(function FileWorkspace({
 
         {!loading && !error && visibleFiles.length === 0 ? (
           <div className="empty-state">
-            {query ? <Search size={20} strokeWidth={1.7} /> : <Folder size={20} strokeWidth={1.7} />}
-            <strong>{query ? '没有匹配的项目' : '这个文件夹是空的'}</strong>
-            <span>{query ? '试试筛选其他文件名' : '上传文件或新建文件夹以开始使用'}</span>
+            <Folder size={20} strokeWidth={1.7} />
+            <strong>这个文件夹是空的</strong>
+            <span>拖入文件或文件夹以上传，也可以新建文件夹</span>
           </div>
         ) : null}
       </section>
+      {currentMenu && <FileContextMenu x={currentMenu.x} y={currentMenu.y}
+        actions={menuActions(currentMenu.files)} onClose={closeContextMenu} />}
+      {properties && (
+        <Modal title="属性" actionLabel="关闭" onClose={() => setProperties(null)}>
+          <dl className="file-properties">
+            <dt>名称</dt><dd translate="no">{properties.name}</dd>
+            <dt>文件类型</dt><dd>{isDirectory(properties) ? '文件夹' : properties.contentType || '文件'}</dd>
+            <dt>存储位置</dt><dd translate="no">{activeMount?.name}</dd>
+            <dt>路径</dt><dd translate="no">{properties.path}</dd>
+            <dt>大小</dt><dd>{isDirectory(properties) ? '—' : formatBytes(properties.size)}</dd>
+            <dt>修改时间</dt><dd>{formatModified(properties.modified)}</dd>
+          </dl>
+        </Modal>
+      )}
     </main>
   )
 })

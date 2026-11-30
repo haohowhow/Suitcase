@@ -114,6 +114,13 @@ pub struct LocatedFile {
     pub share_direction: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchPage {
+    pub files: Vec<LocatedFile>,
+    pub next_offset: Option<u32>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrashItem {
@@ -156,11 +163,13 @@ pub(super) struct SearchHit {
     pub name: String,
     #[serde(rename = "type")]
     pub entry_type: String,
-    pub modified: i64,
-    pub size: i64,
     #[serde(default)]
+    pub modified: Option<i64>,
+    #[serde(default)]
+    pub size: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
     pub content_type: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
     pub hash: String,
     pub path: String,
     #[serde(default)]

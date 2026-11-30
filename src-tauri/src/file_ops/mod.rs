@@ -127,11 +127,7 @@ pub struct LocalUploadPath(PathBuf);
 
 impl LocalUploadPath {
     pub async fn from_selected(path: PathBuf) -> Result<Self, AppError> {
-        if !path.is_absolute() {
-            return Err(AppError::InvalidInput("local upload path"));
-        }
-        let metadata = tokio::fs::symlink_metadata(&path).await?;
-        if !metadata.is_file() || metadata.file_type().is_symlink() {
+        if !upload_metadata(&path).await?.is_file() {
             return Err(AppError::InvalidInput("local upload file"));
         }
         Ok(Self(path))
@@ -150,6 +146,46 @@ impl LocalUploadPath {
     }
 }
 
+pub async fn upload_metadata(path: &Path) -> Result<std::fs::Metadata, AppError> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+    {
+        return Err(AppError::InvalidInput("local upload path"));
+    }
+    for ancestor in path
+        .ancestors()
+        .skip(1)
+        .filter(|ancestor| ancestor.has_root())
+    {
+        let metadata = tokio::fs::symlink_metadata(ancestor).await?;
+        if !metadata.is_dir() || is_reparse_point(&metadata) {
+            return Err(AppError::InvalidInput("local upload directory"));
+        }
+    }
+    let metadata = tokio::fs::symlink_metadata(path).await?;
+    if is_reparse_point(&metadata) || (!metadata.is_file() && !metadata.is_dir()) {
+        return Err(AppError::InvalidInput("local upload item"));
+    }
+    Ok(metadata)
+}
+
+pub(crate) fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x0400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct LocalDownloadPath(PathBuf);
 
@@ -162,13 +198,7 @@ impl LocalDownloadPath {
         name: &RemoteName,
         reserved: &HashSet<String>,
     ) -> Result<Self, AppError> {
-        if !parent.is_absolute() {
-            return Err(AppError::InvalidInput("local download parent"));
-        }
-        let metadata = tokio::fs::symlink_metadata(&parent).await?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
-            return Err(AppError::InvalidInput("local download parent"));
-        }
+        validate_download_parent(&parent).await?;
         let preferred = safe_suggested_file_name(name);
         for index in 1_u64.. {
             let candidate = if index == 1 {
@@ -196,10 +226,7 @@ impl LocalDownloadPath {
         let parent = path
             .parent()
             .ok_or(AppError::InvalidInput("local download parent"))?;
-        let metadata = tokio::fs::metadata(parent).await?;
-        if !metadata.is_dir() {
-            return Err(AppError::InvalidInput("local download parent"));
-        }
+        validate_download_parent(parent).await?;
         Ok(Self(path))
     }
 
@@ -222,6 +249,17 @@ impl LocalDownloadPath {
             .0
             .with_file_name(format!(".{file_name}.koofr-part-{transfer_id}")))
     }
+}
+
+pub async fn validate_download_parent(path: &Path) -> Result<(), AppError> {
+    if !path.is_absolute() {
+        return Err(AppError::InvalidInput("local download parent"));
+    }
+    let metadata = tokio::fs::symlink_metadata(path).await?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(AppError::InvalidInput("local download parent"));
+    }
+    Ok(())
 }
 
 /// A comparison key for a local path. Windows file names are case-insensitive,

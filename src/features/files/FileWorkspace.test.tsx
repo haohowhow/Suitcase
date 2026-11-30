@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { RemoteFile } from '../../types/backend'
@@ -19,7 +19,194 @@ const defaultCallbacks = {
   onDelete: vi.fn(),
 }
 
+function mockFileListBounds(height = 200, scrollHeight = height) {
+  const list = screen.getByRole('grid')
+  Object.defineProperties(list, {
+    clientWidth: { value: 400 }, clientHeight: { value: height }, scrollHeight: { value: scrollHeight },
+  })
+  vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 100, 400, height))
+  Array.from(list.querySelectorAll('[data-selection-path]')).forEach((row, index) => {
+    vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() =>
+      new DOMRect(32, 132 + index * 32 - list.scrollTop, 376, 32),
+    )
+  })
+  return list
+}
+
+function mousePoint(clientX: number, clientY: number) {
+  return { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX, clientY }
+}
+
 describe('FileWorkspace', () => {
+  const selectableFiles: RemoteFile[] = ['a.txt', 'b.txt', 'c.txt'].map((name) => ({
+    name, entryType: 'file', path: `/${name}`, modified: 0, size: 3, contentType: 'text/plain', hash: '',
+  }))
+  const workspaceProps = {
+    mounts: [], activeMountId: 'mount-1', path: '/', files: selectableFiles,
+    lastSyncedAt: null, loading: false, error: '', ...defaultCallbacks,
+  }
+
+  it('previews a drag selection and keeps it when the follow-up click reaches the list', async () => {
+    const user = userEvent.setup()
+    const onDownload = vi.fn()
+    render(<FileWorkspace {...workspaceProps} onDownload={onDownload} />)
+    const list = mockFileListBounds()
+    const frame = list.querySelector<HTMLDivElement>('.file-selection-frame')!
+
+    fireEvent.pointerDown(list, mousePoint(380, 240))
+    fireEvent.pointerMove(window, mousePoint(378, 239))
+    expect(frame.hidden).toBe(true)
+    fireEvent.pointerMove(window, mousePoint(120, 170))
+    expect(frame.hidden).toBe(false)
+    expect(screen.getByRole('checkbox', { name: '取消选择 b.txt' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.pointerUp(window, { ...mousePoint(120, 170), buttons: 0 })
+    fireEvent.click(list, { detail: 1 })
+    expect(frame.hidden).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: '下载' }))
+    expect(onDownload).toHaveBeenCalledWith(selectableFiles.slice(1))
+    await user.click(list)
+    expect(screen.queryByRole('group', { name: '所选文件操作' })).toBeNull()
+  })
+
+  it('toggles enclosed items with Ctrl and restores the prior selection when Escape cancels the drag', async () => {
+    const user = userEvent.setup()
+    render(<FileWorkspace {...workspaceProps} />)
+    const list = mockFileListBounds()
+    await user.click(screen.getByRole('checkbox', { name: '选择 a.txt' }))
+    await user.click(screen.getByRole('checkbox', { name: '选择 c.txt' }))
+
+    fireEvent.pointerDown(list, { ...mousePoint(380, 151), ctrlKey: true })
+    fireEvent.pointerMove(window, { ...mousePoint(120, 190), ctrlKey: true })
+    fireEvent.pointerUp(window, { ...mousePoint(120, 190), buttons: 0 })
+    expect(screen.getByRole('checkbox', { name: '选择 a.txt' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: '取消选择 b.txt' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: '取消选择 c.txt' })).toBeTruthy()
+
+    fireEvent.pointerDown(list, mousePoint(380, 240))
+    fireEvent.pointerMove(window, mousePoint(120, 140))
+    expect(screen.getByRole('checkbox', { name: '取消选择 a.txt' })).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.getByRole('checkbox', { name: '选择 a.txt' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: '取消选择 b.txt' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: '取消选择 c.txt' })).toBeTruthy()
+  })
+
+  it('scrolls to include rows initially below the viewport when dragging near the bottom', async () => {
+    const files = [...selectableFiles, ...['d.txt', 'e.txt', 'f.txt'].map((name) => ({
+      ...selectableFiles[0], name, path: `/${name}`,
+    }))]
+    render(<FileWorkspace {...workspaceProps} files={files} />)
+    const list = mockFileListBounds(100, 224)
+    fireEvent.pointerDown(list, mousePoint(380, 140))
+    fireEvent.pointerMove(window, mousePoint(120, 198))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: '取消选择 f.txt' })).toBeTruthy())
+    expect(list.scrollTop).toBeGreaterThan(0)
+    fireEvent.pointerUp(window, { ...mousePoint(120, 198), buttons: 0 })
+    expect(screen.getByRole('checkbox', { name: '取消全选' })).toBeTruthy()
+  })
+
+  it('keeps checkbox focus, toggles individual items, and shows partial and full selection in the header', async () => {
+    const user = userEvent.setup()
+    render(<FileWorkspace {...workspaceProps} />)
+    const first = screen.getByRole('checkbox', { name: '选择 a.txt' })
+    await user.click(first)
+    expect(document.activeElement).toBe(first)
+    expect(screen.getByRole('checkbox', { name: '全选当前项目' }).getAttribute('aria-checked')).toBe('mixed')
+
+    await user.click(screen.getByRole('checkbox', { name: '选择 b.txt' }))
+    await user.click(first)
+    expect(first.getAttribute('aria-checked')).toBe('false')
+    const second = screen.getByRole('checkbox', { name: '取消选择 b.txt' })
+    second.focus()
+    await user.keyboard(' ')
+    expect(second.getAttribute('aria-checked')).toBe('false')
+
+    await user.click(screen.getByRole('checkbox', { name: '全选当前项目' }))
+    const header = screen.getByRole('checkbox', { name: '取消全选' })
+    expect(header.getAttribute('aria-checked')).toBe('true')
+    await user.click(header)
+    expect(header.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('selects ranges and clears selections with the toolbar, Escape or the list background', async () => {
+    const user = userEvent.setup()
+    render(<FileWorkspace {...workspaceProps} />)
+    await user.click(screen.getByRole('button', { name: 'a.txt' }))
+    await user.keyboard('{Shift>}')
+    await user.click(screen.getByRole('button', { name: 'c.txt' }))
+    await user.keyboard('{/Shift}')
+    expect(screen.getByRole('checkbox', { name: '取消全选' })).toBeTruthy()
+
+    await user.keyboard('{Control>}')
+    await user.click(screen.getByRole('button', { name: 'b.txt' }))
+    await user.keyboard('{/Control}')
+    expect(screen.getByRole('checkbox', { name: '选择 b.txt' }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('checkbox', { name: '取消选择 a.txt' }).getAttribute('aria-checked')).toBe('true')
+    await user.click(screen.getByRole('button', { name: '清除选择' }))
+    expect(screen.queryByRole('group', { name: '所选文件操作' })).toBeNull()
+
+    for (const clear of [() => user.keyboard('{Escape}'), () => user.click(screen.getByRole('grid'))]) {
+      await user.click(screen.getByRole('checkbox', { name: '选择 a.txt' }))
+      await clear()
+      expect(screen.getByRole('checkbox', { name: '选择 a.txt' }).getAttribute('aria-checked')).toBe('false')
+    }
+  })
+
+  it('clears the previous directory selection even when navigating back before selecting another item', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<FileWorkspace {...workspaceProps} />)
+    await user.click(screen.getByRole('button', { name: 'a.txt' }))
+    rerender(<FileWorkspace {...workspaceProps} path="/Other" files={[]} />)
+    rerender(<FileWorkspace {...workspaceProps} />)
+    expect(screen.getByRole('checkbox', { name: '选择 a.txt' }).getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('downloads a mixed selection from the toolbar and the context menu', async () => {
+    const user = userEvent.setup()
+    const files: RemoteFile[] = [
+      { name: 'Photos', entryType: 'dir', path: '/Photos', modified: 0, size: 0, contentType: '', hash: '' },
+      { name: 'notes.txt', entryType: 'file', path: '/notes.txt', modified: 0, size: 3, contentType: 'text/plain', hash: '' },
+    ]
+    const onDownload = vi.fn()
+    render(<FileWorkspace mounts={[]} activeMountId="mount-1" path="/" files={files}
+      lastSyncedAt={null} loading={false} error="" {...defaultCallbacks} onDownload={onDownload} />)
+    await user.click(screen.getByRole('checkbox', { name: '选择 Photos' }))
+    await user.click(screen.getByRole('checkbox', { name: '选择 notes.txt' }))
+    await user.click(screen.getByRole('button', { name: '下载' }))
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Photos' }), { clientX: 20, clientY: 30 })
+    await user.click(screen.getByRole('menuitem', { name: '下载' }))
+    expect(onDownload.mock.calls).toEqual([[files], [files]])
+  })
+
+  it('routes file shortcuts, mouse history and typed paths from the workspace', async () => {
+    const user = userEvent.setup()
+    const file: RemoteFile = {
+      name: 'notes.txt', entryType: 'file', path: '/notes.txt', modified: 0, size: 3, contentType: 'text/plain', hash: '',
+    }
+    const onHistory = vi.fn()
+    const onNavigate = vi.fn()
+    const onPreview = vi.fn()
+    const clipboard = { stage: vi.fn(), paste: vi.fn(), canPaste: true, cutPaths: new Set<string>() }
+    render(<FileWorkspace mounts={[]} activeMountId="mount-1" path="/" files={[file]}
+      lastSyncedAt={null} loading={false} error="" {...defaultCallbacks} clipboard={clipboard}
+      onHistory={onHistory} onNavigate={onNavigate} onPreview={onPreview} />)
+    await user.click(screen.getByRole('button', { name: 'notes.txt' }))
+    fireEvent.keyDown(document, { code: 'Space', key: ' ' })
+    await user.keyboard('{Control>}x{/Control}{Control>}v{/Control}')
+    fireEvent.keyDown(document, { key: 'ArrowLeft', altKey: true })
+    fireEvent.mouseDown(document, { button: 4 })
+    await user.click(screen.getByRole('button', { name: '输入路径' }))
+    const address = screen.getByRole('textbox', { name: '文件夹路径' })
+    await user.clear(address)
+    await user.type(address, '/对应 文件夹/{Enter}')
+    expect(onPreview).toHaveBeenCalledWith(file)
+    expect(clipboard.stage).toHaveBeenCalledWith([file], 'cut')
+    expect(clipboard.paste).toHaveBeenCalledTimes(1)
+    expect(onHistory.mock.calls).toEqual([[-1], [1]])
+    expect(onNavigate).toHaveBeenCalledWith('/对应 文件夹')
+  })
+
   it('triggers folder creation directly without an extra dropdown step', async () => {
     const user = userEvent.setup()
     const onCreateFolder = vi.fn()
@@ -186,7 +373,7 @@ describe('FileWorkspace', () => {
     expect(screen.getByRole('button', { name: '下载 report.pdf' })).not.toBeNull()
   })
 
-  it('opens folders on single click, selects folders via checkbox for copy, and supports sorting', async () => {
+  it('selects folders on single click and opens them with Enter or double click', async () => {
     const user = userEvent.setup()
     const folder: RemoteFile = {
       name: 'Docs',
@@ -238,7 +425,11 @@ describe('FileWorkspace', () => {
     expect(onCopy).toHaveBeenCalledWith([folder])
 
     await user.click(screen.getByRole('button', { name: 'Docs' }))
-    expect(onNavigate).toHaveBeenCalledTimes(1)
+    expect(onNavigate).not.toHaveBeenCalled()
+    expect(screen.getByRole('checkbox', { name: '取消选择 Docs' }).getAttribute('aria-checked')).toBe('true')
+    await user.keyboard('{Enter}')
+    await user.dblClick(screen.getByRole('button', { name: 'Docs' }))
+    expect(onNavigate).toHaveBeenCalledTimes(2)
     expect(onNavigate).toHaveBeenCalledWith('/Docs')
 
     await user.click(screen.getByRole('button', { name: '大小' }))

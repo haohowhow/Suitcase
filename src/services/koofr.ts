@@ -10,6 +10,7 @@ import type {
   AppSettings,
   AppVersionInfo,
   BandwidthMode,
+  CloudSearchPage,
   CacheMode,
   DownloadConflictStrategy,
   InterfaceLanguage,
@@ -409,6 +410,18 @@ export const koofr = {
     return invoke<LocalFileSelection | null>('select_upload_file')
   },
 
+  searchFiles(query: string, mountId: string | null, folder: string | null, offset: number) {
+    return invoke<CloudSearchPage>('search_files', { query, mountId, folder, offset })
+  },
+
+  selectUploadItems(directories: boolean) {
+    return invoke<LocalFileSelection[]>('select_upload_items', { directories })
+  },
+
+  discardUploadSelection(selections: LocalFileSelection[]) {
+    return invoke<void>('discard_upload_selection', { grantIds: selections.map((selection) => selection.grantId) })
+  },
+
   selectDownloadLocation(suggestedName: string) {
     return invoke<LocalFileSelection | null>('select_download_location', { suggestedName })
   },
@@ -652,8 +665,7 @@ export const koofr = {
     }
   },
 
-  uploadFile(mountId: string, remoteDirectory: string, localPathGrant: string) {
-    const transferId = crypto.randomUUID()
+  uploadFile(mountId: string, remoteDirectory: string, localPathGrant: string, transferId: string = crypto.randomUUID()) {
     return {
       transferId,
       result: invoke<TransferResult>('upload_file', {
@@ -662,6 +674,13 @@ export const koofr = {
         remoteDirectory,
         localPathGrant,
       }),
+    }
+  },
+
+  uploadFolder(mountId: string, remoteDirectory: string, localPathGrant: string, transferId: string = crypto.randomUUID()) {
+    return {
+      transferId,
+      result: invoke<TransferResult>('upload_folder', { transferId, mountId, remoteDirectory, localPathGrant }),
     }
   },
 
@@ -687,8 +706,7 @@ export const koofr = {
     }
   },
 
-  downloadFile(mountId: string, remotePath: string, localPathGrant: string) {
-    const transferId = crypto.randomUUID()
+  downloadFile(mountId: string, remotePath: string, localPathGrant: string, transferId: string = crypto.randomUUID()) {
     return {
       transferId,
       result: invoke<TransferResult>('download_file', {
@@ -700,8 +718,7 @@ export const koofr = {
     }
   },
 
-  downloadFolder(mountId: string, remotePath: string, localPathGrant: string) {
-    const transferId = crypto.randomUUID()
+  downloadFolder(mountId: string, remotePath: string, localPathGrant: string, transferId: string = crypto.randomUUID()) {
     return {
       transferId,
       result: invoke<TransferResult>('download_folder', {
@@ -715,6 +732,10 @@ export const koofr = {
 
   cancelTransfer(transferId: string) {
     return invoke<boolean>('cancel_transfer', { transferId })
+  },
+
+  validateDownloadDirectory(downloadDirectory: string) {
+    return invoke<void>('validate_download_directory', { downloadDirectory })
   },
 
   pauseTransfer(transferId: string) {
@@ -771,6 +792,14 @@ export const koofr = {
 
   onTransferProgress(listener: (progress: TransferProgress) => void): Promise<UnlistenFn> {
     return listen<TransferProgress>(TRANSFER_EVENT, (event) => listener(event.payload))
+  },
+
+  onUploadDrop(listener: (result: { Ok: LocalFileSelection[] } | { Err: CommandError }) => void): Promise<UnlistenFn> {
+    return listen<Parameters<typeof listener>[0]>('koofr://upload-drop', (event) => listener(event.payload))
+  },
+
+  onTransfersClosing(listener: () => void): Promise<UnlistenFn> {
+    return listen('koofr://transfers-closing', listener)
   },
 
   onSyncState(listener: (state: SyncStateEvent) => void): Promise<UnlistenFn> {

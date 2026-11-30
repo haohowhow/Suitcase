@@ -61,6 +61,8 @@ Suitcase is an unaffiliated, Windows-first alternative client built around a nat
   - Browse mounts, folders, recents, shared items, and trash.
   - Detects connected Koofr, Google Drive, OneDrive, Dropbox, and other storage mounts.
   - Create folders, upload, download, rename, move, copy, delete, and restore from trash.
+  - Press `Ctrl+K` to search the Koofr account index and filter by location, file type, size, or modified date. Results can be previewed, downloaded, or located in their containing folders.
+  - Right-click an item or empty space for its context menu. Use `Alt+Left/Right` or the mouse side buttons for history, `Ctrl+X/C/V` for the in-app clipboard, Space for quick preview, and `Ctrl+L` to type a folder path.
   - Public links: list, create, and revoke download and file-receive links; revocation requires a second confirmation.
 
 - **File tools**
@@ -70,6 +72,7 @@ Suitcase is an unaffiliated, Windows-first alternative client built around a nat
 
 - **Transfers**
   - Transfer panel with live progress, cancellation, and pausing.
+  - Download a selection of files and folders to one destination. Upload multiple files or complete folder trees from a native picker or by dropping them from File Explorer. Recursive uploads preserve empty folders, and uploaded items remain in the cloud after a folder transfer is cancelled or fails.
   - The upload speed chart updates after a retry. Whole-file retries start a fresh set of speed samples.
   - Split uploads show part progress, full-file checksum progress and estimated time remaining, and support-file progress in both the list and detail views.
   - After an interruption during finalization, resume from the transfer panel to reuse the saved full-file checksum and upload any missing checksums, manifest, and restore scripts.

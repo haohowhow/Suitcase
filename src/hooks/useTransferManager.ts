@@ -27,11 +27,19 @@ import type {
 } from '../types/backend'
 import type { SplitUploadSettings, TransferItem } from '../types/files'
 import type { VaultTransferSpec } from '../types/vault'
+import { isDirectory } from '../utils/format'
 import { useLatestRef } from './useLatestRef'
 
 type TransferUpdate =
   | TransferItem[]
   | ((current: TransferItem[]) => TransferItem[])
+
+interface BatchTask {
+  item: TransferItem
+  run: () => Promise<unknown>
+  discard?: () => void
+  paused?: boolean
+}
 
 function isActiveTransfer(item: TransferItem) {
   return (
@@ -49,7 +57,7 @@ export function useTransferManager(
   refreshDirectoryIfCurrent: (mountId: string, path: string) => Promise<void>,
   showNotice: (message: string) => void,
   openDownloadDestination: (
-    file: RemoteFile,
+    files: RemoteFile[],
     mountId: string,
     fallbackDirectory: string,
     errorMessage?: string,
@@ -76,14 +84,64 @@ export function useTransferManager(
   const [floatingCompletionVersion, setFloatingCompletionVersion] = useState(0)
   const [downloadBusy, setDownloadBusy] = useState(false)
   const [downloadError, setDownloadError] = useState('')
-  const [downloadDirectory, setDownloadDirectory] = useState('')
   const settingsRef = useLatestRef(settings)
   const syncControlRef = useLatestRef(syncControl)
+  const pendingBatch = useRef(new Map<string, BatchTask>())
+  const activeBatch = useRef(0)
+  const accountGeneration = useRef(0)
+  const admissionOnHold = useRef(false)
   // Transfers whose completion has already been announced. A completion can be
   // observed twice, through the progress event and through the command result.
   const announcedCompletionsRef = useRef(new Set<string>())
 
   const activeTransferCount = transfers.filter(isActiveTransfer).length
+
+  const pumpBatch = useCallback(function pump() {
+    if (admissionOnHold.current) return
+    // Rust still controls the network slots. Admit only a small number of
+    // prequeued tasks at a time so large selections don't fill its checkpoint store.
+    for (const [id, task] of pendingBatch.current) {
+      if (activeBatch.current >= 32) break
+      if (task.paused) continue
+      pendingBatch.current.delete(id)
+      activeBatch.current += 1
+      void task.run().catch((error) => {
+        setTransfers((current) => current.map((item) => item.id === id
+          ? { ...item, state: 'failed', recoveryKind: null }
+          : item))
+        showNotice(commandErrorMessage(error, '无法准备这个传输任务。'))
+      }).finally(() => {
+        activeBatch.current -= 1
+        pump()
+      })
+    }
+  }, [setTransfers, showNotice])
+
+  const holdBatchAdmission = useCallback((hold: boolean) => {
+    admissionOnHold.current = hold
+    if (hold) accountGeneration.current += 1
+    else pumpBatch()
+  }, [pumpBatch])
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return
+    let disposed = false
+    let unlisten: (() => void) | undefined
+    void koofr.onTransfersClosing(() => {
+      if (!disposed) holdBatchAdmission(true)
+    }).then((stop) => {
+      if (disposed) stop()
+      else unlisten = stop
+    }).catch(() => {})
+    return () => { disposed = true; unlisten?.() }
+  }, [holdBatchAdmission])
+
+  const enqueueBatch = useCallback((tasks: BatchTask[]) => {
+    for (const task of tasks) pendingBatch.current.set(task.item.id, task)
+    setTransfers((current) => [...tasks.map((task) => task.item), ...current])
+    setTransferVisible(true)
+    pumpBatch()
+  }, [pumpBatch, setTransfers])
 
   // Taskbar badge update
   useEffect(() => {
@@ -188,6 +246,8 @@ export function useTransferManager(
   useEffect(() => {
     let active = true
     if (authState !== 'signedIn') {
+      holdBatchAdmission(true)
+      pendingBatch.current.clear()
       announcedCompletionsRef.current.clear()
       setTransfers((current) => (current.length === 0 ? current : []))
       return () => {
@@ -195,6 +255,7 @@ export function useTransferManager(
       }
     }
 
+    holdBatchAdmission(false)
     void Promise.all([
       koofr.listDownloadHistory(),
       koofr.listResumableTransfers().catch(() => []),
@@ -278,76 +339,99 @@ export function useTransferManager(
     return () => {
       active = false
     }
-  }, [authState, setTransfers, showNotice])
+  }, [authState, holdBatchAdmission, setTransfers, showNotice])
 
   const startDownload = useCallback(
-    async (file: RemoteFile, mountId: string, targetDirectory: string) => {
-      const handle = await beginDownload(file, mountId, targetDirectory)
+    async (file: RemoteFile, mountId: string, targetDirectory: string, batchItem?: TransferItem) => {
+      const handle = await beginDownload(file, mountId, targetDirectory, undefined, batchItem?.id)
       const startedAt = Date.now()
 
-      setTransfers((current) => [
-        {
+      if (batchItem) {
+        setTransfers((current) => current.map((item) => item.id === batchItem.id
+          ? { ...item, localPath: handle.localPath, startedAt }
+          : item))
+      } else {
+        setTransfers((current) => [{
           id: handle.transferId,
           name: file.name,
-          direction: 'download' as const,
-          state: 'running' as const,
+          direction: 'download',
+          state: 'running',
           bytesTransferred: 0,
           totalBytes: file.size ?? null,
-          localKind: file.entryType === 'dir' ? 'folder' : 'file',
-          recoveryKind: file.entryType === 'dir' ? null : 'byte_resume',
+          localKind: handle.localKind,
+          recoveryKind: handle.localKind === 'folder' ? null : 'byte_resume',
           sourceMountId: mountId,
           sourceMountName: 'mountName' in file && typeof file.mountName === 'string' ? file.mountName : undefined,
           remotePath: file.path,
-          localPath: targetDirectory,
+          localPath: handle.localPath,
           startedAt,
           finishedAt: null,
           speedSamples: [{ recordedAt: startedAt, bytesTransferred: 0 }],
-        },
-        ...current,
-      ])
-      setTransferVisible(true)
-
-      try {
-        const result = await handle.result
-        setTransfers((current) =>
-          current.map((item) =>
-            item.id === handle.transferId
-              ? {
-                  ...item,
-                  state: 'completed',
-                  bytesTransferred: result.bytesTransferred,
-                  integrityStatus: result.integrityStatus,
-                  totalBytes: item.totalBytes ?? result.bytesTransferred,
-                  finishedAt: Date.now(),
-                }
-              : item,
-          ),
-        )
-        announceCompletion(handle.transferId)
-      } catch (error) {
-        setTransfers((current) =>
-          current.map((item) =>
-            item.id === handle.transferId
-              ? {
-                  ...item,
-                  state: isCommandErrorCode(error, 'transfer_paused')
-                    ? 'paused'
-                    : isCommandErrorCode(error, 'cancelled')
-                      ? 'cancelled'
-                      : 'failed',
-                  finishedAt: null,
-                }
-              : item,
-          ),
-        )
-        showNotice(commandErrorMessage(error, '下载失败，请稍后重试。'))
+        }, ...current])
+        setTransferVisible(true)
       }
+
+      const completion = handle.result.then((result) => {
+        setTransfers((current) => current.map((item) => item.id === handle.transferId ? {
+          ...item,
+          state: 'completed',
+          bytesTransferred: result.bytesTransferred,
+          integrityStatus: result.integrityStatus,
+          totalBytes: item.totalBytes ?? result.bytesTransferred,
+          finishedAt: Date.now(),
+        } : item))
+        announceCompletion(handle.transferId)
+      }, (error) => {
+        setTransfers((current) => current.map((item) => item.id === handle.transferId ? {
+          ...item,
+          state: isCommandErrorCode(error, 'transfer_paused') ? 'paused'
+            : isCommandErrorCode(error, 'cancelled') ? 'cancelled' : 'failed',
+          finishedAt: null,
+        } : item))
+        showNotice(commandErrorMessage(error, '下载失败，请稍后重试。'))
+      })
+      return { completion }
     },
     [announceCompletion, setTransfers, showNotice],
   )
 
+  const startDownloads = useCallback(async (files: RemoteFile[], mountId: string, directory: string) => {
+    if (admissionOnHold.current) return
+    if (files.length < 2) {
+      if (files[0]) await startDownload(files[0], mountId, directory)
+      return
+    }
+    const generation = accountGeneration.current
+    await koofr.validateDownloadDirectory(directory)
+    if (generation !== accountGeneration.current) return
+    enqueueBatch(files.map((file) => {
+      const item: TransferItem = {
+        id: crypto.randomUUID(),
+        name: file.name,
+        direction: 'download',
+        state: 'queued',
+        bytesTransferred: 0,
+        totalBytes: isDirectory(file) ? null : file.size ?? null,
+        localKind: isDirectory(file) ? 'folder' : 'file',
+        recoveryKind: isDirectory(file) ? null : 'byte_resume',
+        sourceMountId: mountId,
+        remotePath: file.path,
+        localPath: directory,
+        startedAt: null,
+        finishedAt: null,
+        speedSamples: [],
+      }
+      return { item, run: async () => {
+        const { completion } = await startDownload(file, mountId, directory, item)
+        return completion
+      } }
+    }))
+  }, [enqueueBatch, startDownload])
+
   const handleDownload = useCallback(
-    async (file: RemoteFile, mountId: string) => {
+    async (file: RemoteFile | RemoteFile[], mountId: string) => {
+      const files = Array.isArray(file) ? file : [file]
+      if (files.length === 0 || !mountId) return
       try {
         const downloadSettings = settings
           ? {
@@ -380,23 +464,23 @@ export function useTransferManager(
 
         if (downloadSettings.askDownloadLocation) {
           openDownloadDestination(
-            file,
+            files,
             mountId,
             downloadSettings.downloadDirectory,
           )
           return
         }
-        await startDownload(file, mountId, downloadSettings.downloadDirectory)
+        await startDownloads(files, mountId, downloadSettings.downloadDirectory)
       } catch (error) {
         openDownloadDestination(
-          file,
+          files,
           mountId,
           '',
           commandErrorMessage(error, '默认下载位置不可用，请选择其他文件夹。'),
         )
       }
     },
-    [authState, openDownloadDestination, settings, startDownload],
+    [authState, openDownloadDestination, settings, startDownloads],
   )
 
   const browseDownloadDirectory = useCallback(async () => {
@@ -413,28 +497,51 @@ export function useTransferManager(
 
   const cancelTransfer = useCallback(
     async (transferId: string) => {
+      const pending = pendingBatch.current.get(transferId)
+      if (pending) {
+        pendingBatch.current.delete(transferId)
+        pending.discard?.()
+        setTransfers((current) => current.map((item) => item.id === transferId
+          ? { ...item, state: 'cancelled', recoveryKind: null }
+          : item))
+        return
+      }
       try {
         await koofr.cancelTransfer(transferId)
       } catch (error) {
         showNotice(commandErrorMessage(error, '无法取消这个传输任务。'))
       }
     },
-    [showNotice],
+    [setTransfers, showNotice],
   )
 
   const pauseTransfer = useCallback(
     async (transferId: string) => {
+      const pending = pendingBatch.current.get(transferId)
+      if (pending) {
+        pending.paused = true
+        setTransfers((current) => current.map((item) => item.id === transferId ? { ...item, state: 'paused' } : item))
+        return
+      }
       try {
         await koofr.pauseTransfer(transferId)
       } catch (error) {
         showNotice(commandErrorMessage(error, '无法暂停这个传输任务。'))
       }
     },
-    [showNotice],
+    [setTransfers, showNotice],
   )
 
   const resumeTransfer = useCallback(
     async (transferId: string, revealPanel = true) => {
+      const pending = pendingBatch.current.get(transferId)
+      if (pending) {
+        pending.paused = false
+        setTransfers((current) => current.map((item) => item.id === transferId ? { ...item, state: 'queued' } : item))
+        if (revealPanel) setTransferVisible(true)
+        pumpBatch()
+        return
+      }
       const resumed = transfersRef.current.find(
         (item) => item.id === transferId,
       )
@@ -492,7 +599,7 @@ export function useTransferManager(
         showNotice(commandErrorMessage(error, '无法继续这个传输任务。'))
       }
     },
-    [announceCompletion, refreshCurrentDirectory, setTransfers, showNotice],
+    [announceCompletion, pumpBatch, refreshCurrentDirectory, setTransfers, showNotice],
   )
 
   const toggleFloatingTransfers = useCallback(() => {
@@ -508,7 +615,7 @@ export function useTransferManager(
       // nor cleared.
       const pausable = active.filter((item) => item.recoveryKind !== null)
       void Promise.allSettled([
-        ...pausable.map((item) => koofr.pauseTransfer(item.id)),
+        ...pausable.map((item) => pauseTransfer(item.id)),
         ...(sync ? activeSync.map((pair) => sync.setPairPaused(pair.id, true)) : []),
       ]).then((results) => {
         if (results.some((result) => result.status === 'rejected')) {
@@ -518,8 +625,8 @@ export function useTransferManager(
           setTransferVisible(true)
           showNotice(
             pausable.length === 0 && activeSync.length === 0
-              ? '文件夹下载不支持暂停，可在传输面板中取消。'
-              : '文件夹下载不支持暂停，仍在继续；其余任务已暂停。',
+              ? '文件夹传输可在传输面板中取消。'
+              : '其余任务已暂停，文件夹传输仍在继续。',
           )
         }
       })
@@ -546,7 +653,7 @@ export function useTransferManager(
       setTransferVisible(true)
       showNotice('已继续可恢复任务；其余任务需要在传输面板中处理。')
     }
-  }, [resumeTransfer, showNotice, syncControlRef])
+  }, [pauseTransfer, resumeTransfer, showNotice, syncControlRef])
 
   useEffect(() => {
     if (!isTauriRuntime()) return
@@ -568,6 +675,10 @@ export function useTransferManager(
 
   const discardResumableTransfer = useCallback(
     async (transferId: string) => {
+      if (pendingBatch.current.has(transferId)) {
+        await cancelTransfer(transferId)
+        return
+      }
       try {
         await koofr.discardResumableTransfer(transferId)
         setTransfers((current) =>
@@ -577,7 +688,7 @@ export function useTransferManager(
         showNotice(commandErrorMessage(error, '无法放弃这个中断任务。'))
       }
     },
-    [setTransfers, showNotice],
+    [cancelTransfer, setTransfers, showNotice],
   )
 
   const clearFinishedTransfers = useCallback(async () => {
@@ -695,6 +806,7 @@ export function useTransferManager(
       uploadMountId: string,
       uploadPath: string,
       splitSettings: SplitUploadSettings | null,
+      batchItem?: TransferItem,
     ) => {
       const transfer = splitSettings
         ? koofr.uploadSplitFile(
@@ -703,18 +815,24 @@ export function useTransferManager(
             selection.grantId,
             splitSettings,
           )
-        : koofr.uploadFile(uploadMountId, uploadPath, selection.grantId)
+        : selection.isDirectory
+          ? koofr.uploadFolder(uploadMountId, uploadPath, selection.grantId, batchItem?.id)
+          : koofr.uploadFile(uploadMountId, uploadPath, selection.grantId, batchItem?.id)
       const startedAt = Date.now()
-      setTransfers((current) => [
-        {
+      if (batchItem) {
+        setTransfers((current) => current.map((item) => item.id === batchItem.id
+          ? { ...item, startedAt }
+          : item))
+      } else {
+        setTransfers((current) => [{
           id: transfer.transferId,
           name: selection.fileName,
           direction: 'upload',
           state: 'running',
           bytesTransferred: 0,
           totalBytes: null,
-          localKind: 'file',
-          recoveryKind: splitSettings ? 'chunk_resume' : 'restart',
+          localKind: selection.isDirectory ? 'folder' : 'file',
+          recoveryKind: splitSettings ? 'chunk_resume' : selection.isDirectory ? null : 'restart',
           remotePath: null,
           localPath: null,
           startedAt,
@@ -731,10 +849,9 @@ export function useTransferManager(
                   phase: 'parts',
                 }
               : undefined,
-        },
-        ...current,
-      ])
-      setTransferVisible(true)
+        }, ...current])
+        setTransferVisible(true)
+      }
 
       let result: TransferResult
       try {
@@ -755,6 +872,7 @@ export function useTransferManager(
           ),
         )
         showNotice(commandErrorMessage(error, '上传失败，请稍后重试。'))
+        if (selection.isDirectory) await refreshDirectoryIfCurrent(uploadMountId, uploadPath)
         return
       }
       setTransfers((current) =>
@@ -779,6 +897,35 @@ export function useTransferManager(
     [announceCompletion, refreshDirectoryIfCurrent, setTransfers, showNotice],
   )
 
+  const startUploadBatch = useCallback((selections: LocalFileSelection[], mountId: string, path: string) => {
+    if (selections.length < 2) {
+      if (selections[0]) void startSelectedUpload(selections[0], mountId, path, null)
+      return
+    }
+    enqueueBatch(selections.map((selection) => {
+      const item: TransferItem = {
+        id: crypto.randomUUID(),
+        name: selection.fileName,
+        direction: 'upload',
+        state: 'queued',
+        bytesTransferred: 0,
+        totalBytes: selection.fileSize,
+        localKind: selection.isDirectory ? 'folder' : 'file',
+        recoveryKind: selection.isDirectory ? null : 'restart',
+        remotePath: null,
+        localPath: null,
+        startedAt: null,
+        finishedAt: null,
+        speedSamples: [],
+      }
+      return {
+        item,
+        run: () => startSelectedUpload(selection, mountId, path, null, item),
+        discard: () => { void koofr.discardUploadSelection([selection]).catch(() => {}) },
+      }
+    }))
+  }, [enqueueBatch, startSelectedUpload])
+
   return {
     transfers,
     setTransfers,
@@ -790,9 +937,7 @@ export function useTransferManager(
     setDownloadBusy,
     downloadError,
     setDownloadError,
-    downloadDirectory,
-    setDownloadDirectory,
-    startDownload,
+    startDownloads,
     handleDownload,
     browseDownloadDirectory,
     cancelTransfer,
@@ -805,5 +950,7 @@ export function useTransferManager(
     openDownloadedFolder,
     startVaultTransfer,
     startSelectedUpload,
+    startUploadBatch,
+    holdBatchAdmission,
   }
 }

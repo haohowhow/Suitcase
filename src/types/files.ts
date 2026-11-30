@@ -25,7 +25,7 @@ export type FileKind =
   | 'database'
   | 'file'
 
-export type UploadMode = 'compatible' | 'split'
+export type UploadMode = 'compatible' | 'folder' | 'split'
 
 export interface SplitUploadSettings {
   readonly packageName: string

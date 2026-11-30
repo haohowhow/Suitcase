@@ -20,7 +20,7 @@ use crate::{
     logging::AppLogger,
 };
 
-pub use models::{FileInfo, LocatedFile, Mount, SessionInfo, TrashItem, TrashList};
+pub use models::{FileInfo, LocatedFile, Mount, SearchPage, SessionInfo, TrashItem, TrashList};
 use models::{
     FileListResponse, MountListResponse, SearchResponse, SharedListResponse, TokenResponse,
     TrashListResponse,
@@ -229,12 +229,57 @@ impl KoofrApi {
             .append_pair("sortDir", "desc")
             .append_pair("mountId", "")
             .append_pair("path", "");
+        Ok(self
+            .search_request(url, "list_recent", 0, 1000)
+            .await?
+            .files)
+    }
+
+    pub async fn search_files(
+        &self,
+        query: &str,
+        mount: Option<&MountId>,
+        folder: Option<&RemotePath>,
+        offset: u32,
+    ) -> Result<SearchPage, AppError> {
+        const LIMIT: u32 = 100;
+        let query = query.trim();
+        if query.len() > 1024 || query.contains('\0') {
+            return Err(AppError::InvalidInput("search query"));
+        }
+        let query = format!(
+            "{query}{}",
+            " ".repeat(3_usize.saturating_sub(query.chars().count()))
+        );
+        let mut url = self.endpoint(&["api", "v2", "search"])?;
+        url.query_pairs_mut()
+            .append_pair("query", &query)
+            .append_pair("limit", &LIMIT.to_string())
+            .append_pair("offset", &offset.to_string())
+            .append_pair("mountId", mount.map_or("", MountId::as_str))
+            .append_pair("path", folder.map_or("", RemotePath::as_str));
+        self.search_request(url, "search_files", offset, LIMIT)
+            .await
+    }
+
+    async fn search_request(
+        &self,
+        url: Url,
+        operation: &'static str,
+        offset: u32,
+        limit: u32,
+    ) -> Result<SearchPage, AppError> {
         let request = self.authenticated_request(Method::GET, url).await?;
-        let response = self.send("list_recent", request).await?;
+        let response = self.send(operation, request).await?;
         let response = Self::expect_status(response, &[StatusCode::OK])?;
         let payload: SearchResponse = self.decode_json(response).await?;
+        let next_offset = if payload.hits.len() >= limit as usize {
+            offset.checked_add(limit)
+        } else {
+            None
+        };
 
-        Ok(payload
+        let files = payload
             .hits
             .into_iter()
             .map(|hit| {
@@ -249,15 +294,16 @@ impl KoofrApi {
                     mount_name,
                     name: hit.name,
                     entry_type: hit.entry_type,
-                    modified: hit.modified,
-                    size: hit.size,
+                    modified: hit.modified.unwrap_or(0),
+                    size: hit.size.unwrap_or(-1),
                     content_type: hit.content_type,
                     hash: hit.hash,
                     path: hit.path,
                     share_direction: None,
                 }
             })
-            .collect())
+            .collect();
+        Ok(SearchPage { files, next_offset })
     }
 
     pub async fn list_shared(&self) -> Result<Vec<LocatedFile>, AppError> {
@@ -1134,6 +1180,69 @@ mod tests {
         assert_eq!(files[0].mount_id, "mount_1");
         assert_eq!(files[0].mount_name, "Koofr");
         assert_eq!(files[0].path, "/docs/recent.txt");
+    }
+
+    #[tokio::test]
+    async fn searches_account_index_and_pages_in_a_mount() {
+        let server = MockServer::start_async().await;
+        let hits = (0..100)
+            .map(|index| {
+                json!({
+                    "mountId": if index % 2 == 0 { "mount_1" } else { "mount_2" },
+                    "name": format!("项目{index}.pdf"),
+                    "type": "file",
+                    "modified": 123,
+                    "size": 42,
+                    "path": format!("/工作/项目{index}.pdf"),
+                    "hash": null,
+                })
+            })
+            .collect::<Vec<_>>();
+        let global = server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/v2/search")
+                    .header("authorization", "Token token=test-token")
+                    .query_param("query", "项目 ")
+                    .query_param("limit", "100")
+                    .query_param("offset", "0")
+                    .query_param("mountId", "")
+                    .query_param("path", "");
+                then.status(200).json_body(json!({ "hits": hits, "mounts": {
+                    "mount_2": { "id": "mount_2", "name": "Drive", "type": "device" }
+                }}));
+            })
+            .await;
+        let scoped = server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/v2/search")
+                    .query_param("query", "   ")
+                    .query_param("offset", "100")
+                    .query_param("mountId", "mount_2")
+                    .query_param("path", "/工作");
+                then.status(200).json_body(json!({ "hits": [] }));
+            })
+            .await;
+        let api = KoofrApi::new(&server.base_url()).expect("create API client");
+        api.set_test_session("test-token").await;
+        let page = api
+            .search_files("项目", None, None, 0)
+            .await
+            .expect("search all mounts");
+        assert_eq!(page.next_offset, Some(100));
+        assert_eq!(page.files[1].mount_name, "Drive");
+        assert_eq!(page.files[1].path, "/工作/项目1.pdf");
+        let mount = MountId::parse("mount_2".to_owned()).expect("mount");
+        let folder = RemotePath::parse("/工作".to_owned()).expect("folder");
+        let page = api
+            .search_files("", Some(&mount), Some(&folder), 100)
+            .await
+            .expect("search folder");
+        assert!(page.files.is_empty());
+        assert_eq!(page.next_offset, None);
+        global.assert_async().await;
+        scoped.assert_async().await;
     }
 
     #[tokio::test]

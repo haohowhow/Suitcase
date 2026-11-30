@@ -442,17 +442,17 @@ Windows 按需同步作为预览模式与经典同步并存。`cloud_files.rs` �
 
 设置：`get_settings`, `update_settings`, `update_file_scan_concurrency`, `update_download_settings`, `update_logging_settings`, `update_transfer_settings`, `update_work_directory`, `clear_metadata_cache`, `clear_logs`, `select_work_directory`, `update_appearance_settings`, `update_general_settings`, `update_transfer_advanced_settings`, `update_download_behavior_settings`, `update_bandwidth_settings`, `update_notification_settings`, `update_link_defaults`, `update_security_settings`, `update_history_policy`, `app_version_info`
 
-文件浏览：`list_mounts`, `list_files`, `list_recent`, `list_shared`, `list_trash`
+文件浏览：`list_mounts`, `list_files`, `search_files`, `list_recent`, `list_shared`, `list_trash`。`search_files` 分页调用 Koofr 的 `/api/v2/search`，可限定到挂载点或其目录，结果包含挂载点与项目路径供预览、下载及定位。界面按文件类型、大小和修改日期筛选返回的元数据。
 
 文件操作：`create_folder`, `rename_entry`, `move_entry`, `copy_entry`, `delete_entry`, `restore_trash`, `empty_trash`, `open_downloaded_file`, `open_downloaded_folder`, `open_external_page`
 
 文件工具：`file_tools_mounts`, `begin_file_tools`, `scan_file_tools`, `file_tools_usage`, `verify_file_tools`, `cancel_file_tools_verification`, `remove_file_tools_entry`, `close_file_tools`。Rust 为每次扫描分配会话 ID，退出文件工具或切换账户时释放内存结果与取消令牌。目录请求在所有挂载间共享并发上限，范围 1–1024，默认 128，每次扫描开始时读取设置。普通扫描与文件浏览共用有时效的元数据缓存，强制扫描直接请求云端；磁盘缓存模式在扫描结束时集中保存。目录遍历按挂载独立统计，使用 Tauri Channel 报告目录数与核验字节数。内容核验须由用户针对候选组触发。清理只接受当前扫描中的项目，使用 Koofr 主存储条件删除；共享与外接位置提供查看及核验。已注册 Vault 目录跳过扫描，分卷与配套恢复文件不参与查重清理。
 
-本地路径授权：`select_upload_file`, `select_download_location`, `select_download_folder`, `select_download_directory`, `prepare_download_location`, `prepare_download_folder`
+本地路径授权：`select_upload_file`, `select_upload_items`, `discard_upload_selection`, `select_download_location`, `select_download_folder`, `select_download_directory`, `validate_download_directory`, `prepare_download_location`, `prepare_download_folder`。多选和原生拖放从 Rust 取得文件或目录授权。主窗口确认拖放目的地后，传输入口逐一消费授权。
 
 同步：`select_sync_folder`, `list_sync_pairs`, `create_sync_pair`, `get_native_sync_capability`, `suggested_on_demand_sync_root`, `create_on_demand_sync_pair`, `migrate_sync_pair_to_on_demand`, `open_sync_root`, `set_sync_pair_paused`, `run_sync_pair_now`, `list_sync_issues`, `list_sync_tasks`, `list_sync_files`, `remove_sync_pair`
 
-传输：`upload_file`, `upload_split_file`, `download_file`, `download_folder`, `cancel_transfer`, `pause_transfer`, `list_resumable_transfers`, `list_download_history`, `clear_finished_download_history`, `resume_transfer`, `discard_resumable_transfer`, `show_floating_context_menu`, `set_floating_window_compact`, `open_main_window_from_floating`, `set_taskbar_badge`
+传输：`upload_file`, `upload_folder`, `upload_split_file`, `download_file`, `download_folder`, `cancel_transfer`, `pause_transfer`, `list_resumable_transfers`, `list_download_history`, `clear_finished_download_history`, `resume_transfer`, `discard_resumable_transfer`, `show_floating_context_menu`, `set_floating_window_compact`, `open_main_window_from_floating`, `set_taskbar_badge`。批量操作先在窗口队列中排队，再分批进入 Rust 传输管线以预留检查点容量。文件夹上传先校验目录树，再依次创建目录和上传文件，共用取消、并发和限速机制。中断时保留已经上传的内容。
 
 分享链接：`list_public_links`, `create_public_link`, `delete_public_link`
 
@@ -467,6 +467,8 @@ Vault：`list_vaults`, `unlock_vault`, `lock_vault`, `list_vault_files`, `create
 **Tauri 事件**（Rust → 前端）：
 
 - `koofr://transfer-progress`：传输进度与状态变化。
+- `koofr://upload-drop`：原生拖放校验结果，仅向主窗口发送显示名称、类型、大小和一次性授权 ID，或脱敏错误。
+- `koofr://transfers-closing`：退出应用时提醒主窗口停止提交等待中的任务。
 - `koofr://floating-transfer-state`：主窗口 → `transfer-float` 的脱敏聚合状态；仅含方向、任务数、百分比、外观与交互偏好、可恢复暂停数与完成计数。
 - `koofr://floating-transfer-action`：`transfer-float` → 主窗口的脱敏批量暂停 / 继续意图，不含任务标识。
 - `koofr://floating-window-disabled`：原生右键菜单关闭悬浮窗后，同步主窗口中的通知设置开关。

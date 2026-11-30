@@ -129,10 +129,13 @@ export function formatStorageMegabytes(value: number | null, empty = '—') {
   return formatBytes(value * (1024 ** 2), empty)
 }
 
+export function modifiedMilliseconds(timestamp: number) {
+  return timestamp < 1_000_000_000_000 ? timestamp * 1000 : timestamp
+}
+
 export function formatModified(timestamp: number) {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return '—'
-  const milliseconds = timestamp < 1_000_000_000_000 ? timestamp * 1000 : timestamp
-  const date = new Date(milliseconds)
+  const date = new Date(modifiedMilliseconds(timestamp))
   if (Number.isNaN(date.getTime())) return '—'
   return MODIFIED_DATE_FORMATTER.format(date)
 }

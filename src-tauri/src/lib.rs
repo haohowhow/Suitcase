@@ -25,6 +25,7 @@ mod stream_session;
 mod sync;
 mod transfer;
 mod transfer_commands;
+mod upload_commands;
 mod vault_commands;
 mod vault_core;
 mod work_directory;
@@ -238,6 +239,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(desktop::handle_window_event)
+        .on_window_event(upload_commands::handle_window_event)
         .invoke_handler(tauri::generate_handler![
             file_tools::file_tools_mounts,
             file_tools::begin_file_tools,
@@ -276,8 +278,11 @@ pub fn run() {
             commands::clear_logs,
             commands::forget_saved_login,
             commands::select_upload_file,
+            upload_commands::select_upload_items,
+            upload_commands::discard_upload_selection,
             commands::select_download_location,
             commands::select_download_directory,
+            commands::validate_download_directory,
             commands::select_work_directory,
             commands::prepare_download_location,
             folder_commands::select_download_folder,
@@ -285,6 +290,7 @@ pub fn run() {
             commands::list_mounts,
             commands::list_files,
             commands::list_recent,
+            commands::search_files,
             commands::list_shared,
             commands::list_trash,
             link_commands::list_public_links,
@@ -298,6 +304,7 @@ pub fn run() {
             commands::copy_entry,
             commands::delete_entry,
             commands::upload_file,
+            upload_commands::upload_folder,
             split_commands::upload_split_file,
             commands::download_file,
             folder_commands::download_folder,

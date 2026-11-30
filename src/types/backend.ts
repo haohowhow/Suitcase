@@ -157,6 +157,11 @@ export interface LocatedFile extends RemoteFile {
   shareDirection: 'outgoing' | 'received' | null
 }
 
+export interface CloudSearchPage {
+  readonly files: LocatedFile[]
+  readonly nextOffset: number | null
+}
+
 export interface TrashItem {
   versionId: string
   mountId: string
@@ -242,6 +247,7 @@ export interface ResumableTransfer {
 }
 
 export interface LocalFileSelection {
+  readonly isDirectory?: boolean
   readonly grantId: string
   readonly fileName: string
   readonly localPath: string | null

@@ -1,19 +1,23 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use serde::Serialize;
 
 use crate::error::AppError;
 
-const MAX_PENDING_GRANTS: usize = 64;
+const MAX_PENDING_GRANTS: usize = 4096;
 const MAX_COMPLETED_DOWNLOADS: usize = 100;
 
 #[derive(Debug)]
 enum LocalPathGrant {
     Upload(PathBuf),
+    UploadFolder(PathBuf),
     Download(PathBuf),
     DownloadDirectory(PathBuf),
     SyncDirectory(PathBuf),
@@ -26,11 +30,13 @@ pub struct LocalFileSelection {
     pub file_name: String,
     pub local_path: Option<String>,
     pub file_size: Option<u64>,
+    pub is_directory: bool,
 }
 
 #[derive(Default)]
 pub struct LocalAccessManager {
     grants: Mutex<HashMap<String, LocalPathGrant>>,
+    generation: AtomicU64,
     completed_downloads: Mutex<HashMap<String, PathBuf>>,
 }
 
@@ -52,8 +58,77 @@ impl LocalAccessManager {
     }
 
     fn insert(&self, grant: LocalPathGrant) -> Result<LocalFileSelection, AppError> {
-        let path = match &grant {
+        self.insert_many(vec![grant], self.generation())?
+            .pop()
+            .ok_or(AppError::LocalData)
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    pub fn grant_upload_batch(
+        &self,
+        paths: Vec<(PathBuf, bool)>,
+        generation: u64,
+    ) -> Result<Vec<LocalFileSelection>, AppError> {
+        self.insert_many(
+            paths
+                .into_iter()
+                .map(|(path, directory)| {
+                    if directory {
+                        LocalPathGrant::UploadFolder(path)
+                    } else {
+                        LocalPathGrant::Upload(path)
+                    }
+                })
+                .collect(),
+            generation,
+        )
+    }
+
+    fn insert_many(
+        &self,
+        grants: Vec<LocalPathGrant>,
+        generation: u64,
+    ) -> Result<Vec<LocalFileSelection>, AppError> {
+        let selections = grants
+            .iter()
+            .map(Self::describe)
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut pending = self.grants.lock().expect("local path grant store poisoned");
+        if self.generation() != generation {
+            return Err(AppError::NotAuthenticated);
+        }
+        if pending.len() + grants.len() > MAX_PENDING_GRANTS {
+            return Err(AppError::InvalidInput("too many pending local path grants"));
+        }
+        pending.extend(
+            selections
+                .iter()
+                .map(|selection| selection.grant_id.clone())
+                .zip(grants),
+        );
+        Ok(selections)
+    }
+
+    pub fn discard_upload_batch(&self, ids: &[String]) {
+        let mut pending = self.grants.lock().expect("local path grant store poisoned");
+        for id in ids {
+            if matches!(
+                pending.get(id),
+                Some(LocalPathGrant::Upload(_) | LocalPathGrant::UploadFolder(_))
+            ) {
+                pending.remove(id);
+            }
+        }
+    }
+
+    fn describe(grant: &LocalPathGrant) -> Result<LocalFileSelection, AppError> {
+        let is_directory = matches!(grant, LocalPathGrant::UploadFolder(_));
+        let path = match grant {
             LocalPathGrant::Upload(path)
+            | LocalPathGrant::UploadFolder(path)
             | LocalPathGrant::Download(path)
             | LocalPathGrant::DownloadDirectory(path)
             | LocalPathGrant::SyncDirectory(path) => path,
@@ -65,13 +140,13 @@ impl LocalAccessManager {
             .ok_or(AppError::InvalidInput("selected local file name"))?;
         let grant_id = uuid::Uuid::new_v4().to_string();
         let local_path = matches!(
-            &grant,
+            grant,
             LocalPathGrant::Download(_)
                 | LocalPathGrant::DownloadDirectory(_)
                 | LocalPathGrant::SyncDirectory(_)
         )
         .then(|| path.to_string_lossy().into_owned());
-        let file_size = matches!(&grant, LocalPathGrant::Upload(_))
+        let file_size = matches!(grant, LocalPathGrant::Upload(_))
             .then(|| {
                 std::fs::metadata(path)
                     .ok()
@@ -79,59 +154,47 @@ impl LocalAccessManager {
                     .map(|metadata| metadata.len())
             })
             .flatten();
-        let mut grants = self.grants.lock().expect("local path grant store poisoned");
-        if grants.len() >= MAX_PENDING_GRANTS {
-            grants.clear();
-        }
-        grants.insert(grant_id.clone(), grant);
         Ok(LocalFileSelection {
             grant_id,
             file_name,
             local_path,
             file_size,
+            is_directory,
         })
     }
 
     pub fn take_upload(&self, grant_id: &str) -> Result<PathBuf, AppError> {
         match self.take(grant_id)? {
             LocalPathGrant::Upload(path) => Ok(path),
-            LocalPathGrant::Download(_) | LocalPathGrant::DownloadDirectory(_) => {
-                Err(AppError::InvalidInput("upload path grant"))
-            }
-            LocalPathGrant::SyncDirectory(_) => Err(AppError::InvalidInput("upload path grant")),
+            _ => Err(AppError::InvalidInput("upload path grant")),
+        }
+    }
+
+    pub fn take_upload_folder(&self, grant_id: &str) -> Result<PathBuf, AppError> {
+        match self.take(grant_id)? {
+            LocalPathGrant::UploadFolder(path) => Ok(path),
+            _ => Err(AppError::InvalidInput("upload folder grant")),
         }
     }
 
     pub fn take_download(&self, grant_id: &str) -> Result<PathBuf, AppError> {
         match self.take(grant_id)? {
             LocalPathGrant::Download(path) => Ok(path),
-            LocalPathGrant::Upload(_)
-            | LocalPathGrant::DownloadDirectory(_)
-            | LocalPathGrant::SyncDirectory(_) => {
-                Err(AppError::InvalidInput("download path grant"))
-            }
+            _ => Err(AppError::InvalidInput("download path grant")),
         }
     }
 
     pub fn take_download_directory(&self, grant_id: &str) -> Result<PathBuf, AppError> {
         match self.take(grant_id)? {
             LocalPathGrant::DownloadDirectory(path) => Ok(path),
-            LocalPathGrant::Upload(_)
-            | LocalPathGrant::Download(_)
-            | LocalPathGrant::SyncDirectory(_) => {
-                Err(AppError::InvalidInput("download directory path grant"))
-            }
+            _ => Err(AppError::InvalidInput("download directory path grant")),
         }
     }
 
     pub fn take_sync_directory(&self, grant_id: &str) -> Result<PathBuf, AppError> {
         match self.take(grant_id)? {
             LocalPathGrant::SyncDirectory(path) => Ok(path),
-            LocalPathGrant::Upload(_)
-            | LocalPathGrant::Download(_)
-            | LocalPathGrant::DownloadDirectory(_) => {
-                Err(AppError::InvalidInput("sync directory path grant"))
-            }
+            _ => Err(AppError::InvalidInput("sync directory path grant")),
         }
     }
 
@@ -182,10 +245,9 @@ impl LocalAccessManager {
     }
 
     pub fn clear(&self) {
-        self.grants
-            .lock()
-            .expect("local path grant store poisoned")
-            .clear();
+        let mut grants = self.grants.lock().expect("local path grant store poisoned");
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        grants.clear();
         self.completed_downloads
             .lock()
             .expect("completed download store poisoned")
@@ -231,5 +293,32 @@ mod tests {
             PathBuf::from("C:\\files\\report.txt")
         );
         assert!(manager.take_upload(&selected.grant_id).is_err());
+    }
+
+    #[test]
+    fn upload_batches_keep_paths_private_and_end_when_the_session_changes() {
+        let manager = LocalAccessManager::default();
+        let generation = manager.generation();
+        let file = PathBuf::from(r"C:\files\report.txt");
+        let folder = PathBuf::from(r"C:\files\photos");
+        let selections = manager
+            .grant_upload_batch(vec![(file, false), (folder.clone(), true)], generation)
+            .expect("create upload batch");
+        assert!(selections.iter().all(|item| item.local_path.is_none()));
+        assert!(manager.take_upload_folder(&selections[0].grant_id).is_err());
+        assert!(selections[1].is_directory);
+        assert_eq!(
+            manager
+                .take_upload_folder(&selections[1].grant_id)
+                .expect("take folder grant"),
+            folder
+        );
+        assert!(manager.take_upload_folder(&selections[1].grant_id).is_err());
+        manager.clear();
+        assert!(
+            manager
+                .grant_upload_batch(vec![(folder, true)], generation)
+                .is_err()
+        );
     }
 }

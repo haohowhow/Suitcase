@@ -1,4 +1,4 @@
-import { ChevronDown, FileUp, Layers3 } from 'lucide-react'
+import { ChevronDown, FileUp, FolderUp, Layers3 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import type { UploadMode } from '../../types/files'
@@ -52,6 +52,9 @@ export function UploadModeMenu({ disabled, onSelect }: UploadModeMenuProps) {
         <div className="new-menu upload-mode-menu" role="menu">
           <button role="menuitem" type="button" onClick={() => select('compatible')}>
             <FileUp size={15} strokeWidth={1.8} />上传文件
+          </button>
+          <button role="menuitem" type="button" onClick={() => select('folder')}>
+            <FolderUp size={15} strokeWidth={1.8} />上传文件夹
           </button>
           <button role="menuitem" type="button" onClick={() => select('split')}>
             <Layers3 size={15} strokeWidth={1.8} />分卷上传大文件（可断点续传）

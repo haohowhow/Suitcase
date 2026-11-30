@@ -616,9 +616,9 @@ fn request_quit<R: Runtime>(app: &AppHandle<R>) {
         let confirmed = app
             .dialog()
             .message(if english {
-                "Transfers are still queued or running. Quit anyway? Resumable transfers are paused and can be continued from the Transfers panel after you sign in again; folder downloads stop."
+                "Transfers are still queued or running. Quit anyway? You can continue resumable tasks from the Transfers panel after signing in again. Folder transfers and tasks still waiting to start stop on exit."
             } else {
-                "仍有排队或运行中的传输。仍要退出吗？可续传的任务会暂停，再次登录后可在传输面板继续；文件夹下载会停止。"
+                "仍有排队或运行中的传输。仍要退出吗？已开始的可恢复任务可在再次登录后继续。文件夹传输和等待提交的任务会停止。"
             })
             .title(if english {
                 "Quit Suitcase"
@@ -632,7 +632,8 @@ fn request_quit<R: Runtime>(app: &AppHandle<R>) {
             return;
         }
     }
-    state.transfers.pause_all();
+    state.transfers.close();
+    let _ = app.emit_to("main", "koofr://transfers-closing", ());
     state.sync.stop_all();
     // Give the paused transfers a moment to record where they stopped before the
     // process ends; never block the UI thread for it.

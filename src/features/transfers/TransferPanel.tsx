@@ -539,9 +539,9 @@ export const TransferPanel = memo(function TransferPanel({
               || selected.state === 'running'
               || selected.state === 'retrying' ? (
               <>
-                <button type="button" aria-label={`在详情中暂停 ${selected.name}`} onClick={() => onPause(selected.id)}>
+                {selected.recoveryKind ? <button type="button" aria-label={`在详情中暂停 ${selected.name}`} onClick={() => onPause(selected.id)}>
                   <Pause size={15} />暂停
-                </button>
+                </button> : null}
                 <button type="button" aria-label={`取消 ${selected.name}`} onClick={() => onCancel(selected.id)}>
                   <X size={15} />取消
                 </button>

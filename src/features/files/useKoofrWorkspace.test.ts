@@ -44,6 +44,26 @@ describe('useKoofrWorkspace', () => {
     ])
   })
 
+  it('goes back across mounts, refreshes in place and clears forward history on navigation', async () => {
+    const { result } = renderHook(() => useKoofrWorkspace(true))
+    await waitFor(() => expect(result.current.status).toBe('ready'))
+    await act(async () => { await result.current.loadDirectory(mount.id, '/first') })
+    await act(async () => { await result.current.loadDirectory('mount-2', '/second') })
+    expect(result.current.canGoBack).toBe(true)
+
+    await act(async () => { result.current.goInHistory(-1) })
+    expect(result.current.activeMountId).toBe(mount.id)
+    expect(result.current.path).toBe('/first')
+    expect(result.current.canGoForward).toBe(true)
+    await act(async () => { await result.current.refresh() })
+    expect(result.current.canGoForward).toBe(true)
+    await act(async () => { result.current.goInHistory(1) })
+    expect(result.current.activeMountId).toBe('mount-2')
+    await act(async () => { result.current.goInHistory(-1) })
+    await act(async () => { await result.current.loadDirectory(mount.id, '/third') })
+    expect(result.current.canGoForward).toBe(false)
+  })
+
   it('does not pull the view back when a late refresh targets another folder', async () => {
     const { result } = renderHook(() => useKoofrWorkspace(true))
     await waitFor(() => expect(result.current.status).toBe('ready'))

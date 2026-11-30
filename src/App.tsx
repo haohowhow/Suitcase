@@ -6,6 +6,7 @@ import { TitleBar } from './components/TitleBar'
 import { WorkspaceTabs, type WorkspaceTabItem } from './components/WorkspaceTabs'
 import { LoginPage } from './features/auth/LoginPage'
 import { CollectionWorkspace } from './features/files/CollectionWorkspace'
+import { CloudSearchDialog } from './features/files/CloudSearchDialog'
 import { FileWorkspace } from './features/files/FileWorkspace'
 import { CreateShareLinkDialog } from './features/links/CreateShareLinkDialog'
 import { MoveDestinationDialog } from './features/files/MoveDestinationDialog'
@@ -26,6 +27,7 @@ import { useAppSettings } from './hooks/useAppSettings'
 import { useFileToolsManager } from './hooks/useFileToolsManager'
 import { useTransferManager } from './hooks/useTransferManager'
 import { useSyncManager } from './hooks/useSyncManager'
+import { useLatestRef } from './hooks/useLatestRef'
 import { installRuntimeTranslations } from './i18n'
 import type {
   LocatedFile,
@@ -61,7 +63,7 @@ const FileToolsWorkspace = lazy(() =>
 )
 
 type ShareTab = 'items' | 'links'
-type ModalKind = 'settings' | 'theme' | 'download' | 'splitUpload' | 'splitPrompt' | 'floatingPrompt' | 'share' | 'createFolder' | 'rename' | 'move' | 'copy' | 'delete' | 'emptyTrash' | null
+type ModalKind = 'settings' | 'theme' | 'download' | 'splitUpload' | 'splitPrompt' | 'uploadDrop' | 'floatingPrompt' | 'share' | 'createFolder' | 'rename' | 'move' | 'copy' | 'delete' | 'emptyTrash' | null
 type AuthState = 'checking' | 'signedOut' | 'signingIn' | 'signedIn'
 
 const SHARE_TABS: readonly WorkspaceTabItem<ShareTab>[] = [
@@ -69,15 +71,29 @@ const SHARE_TABS: readonly WorkspaceTabItem<ShareTab>[] = [
   { id: 'links', label: '分享链接' },
 ]
 
-export interface PendingDownload {
-  readonly file: RemoteFile
+interface PendingDownload {
+  readonly files: RemoteFile[]
   readonly mountId: string
+  readonly directory: string
 }
 
 interface PendingSplitUpload {
   readonly selection: LocalFileSelection
   readonly mountId: string
   readonly path: string
+}
+
+interface PendingDrop {
+  readonly selections: LocalFileSelection[]
+  readonly mountId: string
+  readonly path: string
+}
+
+interface FileClipboard {
+  readonly mode: 'cut' | 'copy'
+  readonly mountId: string
+  readonly path: string
+  readonly files: RemoteFile[]
 }
 
 interface FilePreviewState {
@@ -166,7 +182,12 @@ function App() {
 
   const [pendingDownload, setPendingDownload] = useState<PendingDownload | null>(null)
   const [pendingSplitUpload, setPendingSplitUpload] = useState<PendingSplitUpload | null>(null)
+  const [pendingDrop, setPendingDrop] = useState<PendingDrop | null>(null)
   const [filePreview, setFilePreview] = useState<FilePreviewState | null>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [fileClipboard, setFileClipboard] = useState<FileClipboard | null>(null)
+  const [pasting, setPasting] = useState(false)
+  const pasteInFlight = useRef(false)
   const collectionView: CollectionView | null =
     activeView === 'recent'
       ? '最近的文件'
@@ -179,6 +200,18 @@ function App() {
   const workspace = useKoofrWorkspace(authState === 'signedIn')
   const collections = useKoofrCollections(authState === 'signedIn', collectionView ?? '')
   const activeMount = workspace.mounts.find((mount) => mount.id === workspace.activeMountId)
+  const openSearch = useCallback(() => setSearchOpen(true), [])
+  useEffect(() => {
+    if (authState !== 'signedIn') return
+    const keyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k') return
+      if (document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      openSearch()
+    }
+    document.addEventListener('keydown', keyDown)
+    return () => document.removeEventListener('keydown', keyDown)
+  }, [authState, openSearch])
   const sync = useSyncManager(authState, showNotice)
   const activeViewRef = useRef(activeView)
   useEffect(() => {
@@ -196,12 +229,15 @@ function App() {
   })
 
   const openDownloadDestination = useCallback((
-    file: RemoteFile,
+    files: RemoteFile[],
     mountId: string,
+    directory: string,
+    error = '',
   ) => {
-    setPendingDownload({ file, mountId })
+    setPendingDownload({ files, mountId, directory })
+    if (error) showNotice(error)
     setModalKind('download')
-  }, [])
+  }, [showNotice])
 
   const {
     transfers,
@@ -212,8 +248,7 @@ function App() {
     setDownloadBusy,
     downloadError,
     setDownloadError,
-    downloadDirectory,
-    startDownload,
+    startDownloads,
     handleDownload,
     browseDownloadDirectory,
     cancelTransfer,
@@ -225,6 +260,8 @@ function App() {
     openDownloadedFolder,
     startVaultTransfer,
     startSelectedUpload,
+    startUploadBatch,
+    holdBatchAdmission,
   } = useTransferManager(
     authState,
     settings,
@@ -244,7 +281,7 @@ function App() {
       if (!askEveryTime || settings?.askDownloadLocation !== askEveryTime) {
         setSettings(await koofr.updateDownloadSettings(targetDirectory, askEveryTime))
       }
-      await startDownload(pendingDownload.file, pendingDownload.mountId, targetDirectory)
+      await startDownloads(pendingDownload.files, pendingDownload.mountId, targetDirectory)
       setModalKind(null)
       setPendingDownload(null)
     } catch (error) {
@@ -252,7 +289,7 @@ function App() {
     } finally {
       setDownloadBusy(false)
     }
-  }, [pendingDownload, setDownloadBusy, setDownloadError, setSettings, settings?.askDownloadLocation, startDownload])
+  }, [pendingDownload, setDownloadBusy, setDownloadError, setSettings, settings?.askDownloadLocation, startDownloads])
   const activeTransferCount = transfers.filter((item) =>
     item.state === 'queued' || item.state === 'running' || item.state === 'retrying').length
   const syncActiveCount = useMemo(
@@ -444,47 +481,99 @@ function App() {
   }
 
   const logout = useCallback(async () => {
+    holdBatchAdmission(true)
     try {
       await koofr.disconnect()
       setModalKind(null)
       setFilePreview(null)
+      setPendingDrop(null)
+      setPendingSplitUpload(null)
+      setPendingDownload(null)
+      setSearchOpen(false)
+      setFileClipboard(null)
       setActiveView('files')
       setShareTab('items')
       setLoginError('')
       setTransfers([])
       setAuthState('signedOut')
     } catch (error) {
+      holdBatchAdmission(false)
       showNotice(commandErrorMessage(error, '暂时无法退出登录，请重试。'))
     }
-  }, [setTransfers, showNotice])
+  }, [holdBatchAdmission, setTransfers, showNotice])
 
 
 
 
+
+  const dropTarget = useLatestRef({
+    mountId: workspace.activeMountId,
+    path: workspace.path,
+    acceptsDrop: authState === 'signedIn' && activeView === 'files'
+      && workspace.status === 'ready' && modalKind === null && filePreview === null,
+  })
+
+  useEffect(() => {
+    if (authState !== 'signedIn' || !isTauriRuntime()) return
+    let disposed = false
+    let unlisten: (() => void) | undefined
+    void koofr.onUploadDrop((result) => {
+      if (disposed) return
+      const target = dropTarget.current
+      if (!target.acceptsDrop || document.querySelector('dialog[open]')) {
+        if ('Ok' in result) void koofr.discardUploadSelection(result.Ok).catch(() => {})
+        return
+      }
+      if ('Err' in result) {
+        showNotice(commandErrorMessage(result.Err, '无法读取拖入的项目。'))
+        return
+      }
+      if (!result.Ok.length) return
+      target.acceptsDrop = false
+      setPendingDrop({ selections: result.Ok, mountId: target.mountId, path: target.path })
+      setModalKind('uploadDrop')
+    }).then((stop) => {
+      if (disposed) stop()
+      else unlisten = stop
+    }).catch(() => {})
+    return () => {
+      disposed = true
+      unlisten?.()
+    }
+  }, [authState, dropTarget, showNotice])
 
   const handleUpload = useCallback(async (mode: UploadMode) => {
     if (!workspace.activeMountId) return
     const uploadMountId = workspace.activeMountId
     const uploadPath = workspace.path
     try {
-      const selection = await koofr.selectUploadFile()
-      if (!selection) return
+      const selections = mode === 'split'
+        ? [await koofr.selectUploadFile()].filter((item) => item !== null)
+        : await koofr.selectUploadItems(mode === 'folder')
+      if (selections.length === 0) return
+      const selection = selections[0]
       if (mode === 'split') {
         setPendingSplitUpload({ selection, mountId: uploadMountId, path: uploadPath })
         setModalKind('splitUpload')
         return
       }
       const thresholdBytes = (settings?.autoSplitThresholdMib ?? 512) * 1024 * 1024
-      if (selection.fileSize !== null && selection.fileSize > thresholdBytes) {
+      if (selections.length === 1 && selection.fileSize !== null && selection.fileSize > thresholdBytes) {
         setPendingSplitUpload({ selection, mountId: uploadMountId, path: uploadPath })
         setModalKind('splitPrompt')
         return
       }
-      await startSelectedUpload(selection, uploadMountId, uploadPath, null)
+      startUploadBatch(selections, uploadMountId, uploadPath)
     } catch (error) {
       showNotice(commandErrorMessage(error, '无法选择本地文件。'))
     }
-  }, [settings?.autoSplitThresholdMib, showNotice, startSelectedUpload, workspace.activeMountId, workspace.path])
+  }, [settings?.autoSplitThresholdMib, showNotice, startUploadBatch, workspace.activeMountId, workspace.path])
+
+  const dismissSplitUpload = useCallback(() => {
+    if (pendingSplitUpload) void koofr.discardUploadSelection([pendingSplitUpload.selection]).catch(() => {})
+    setPendingSplitUpload(null)
+    setModalKind(null)
+  }, [pendingSplitUpload])
 
   const confirmSplitUpload = useCallback((splitSettings: SplitUploadSettings) => {
     if (!pendingSplitUpload) return
@@ -640,53 +729,71 @@ function App() {
     setModalKind('copy')
   }, [])
 
-  const executeMove = async (destinationMountId: string, destinationPath: string) => {
+  const relocateFiles = useCallback(async (
+    files: RemoteFile[], sourceMountId: string, destinationMountId: string, destinationPath: string, mode: 'move' | 'copy',
+  ) => {
+    const operation = mode === 'move' ? koofr.moveEntry : koofr.copyEntry
+    const results = await Promise.allSettled(files.map((file) =>
+      operation(sourceMountId, file.path, destinationMountId, destinationPath),
+    ))
+    const failed = files.filter((_, index) => results[index].status === 'rejected')
+    const firstError = results.find((result) => result.status === 'rejected')
+    const count = files.length - failed.length
+    const success = mode === 'move' ? `已移动 ${count} 个项目` : `已复制 ${count} 个项目`
+    const failure = mode === 'move' ? '无法移动项目。' : '无法复制项目。'
+    const error = firstError ? commandErrorMessage(firstError.reason, failure) : ''
+    showNotice(count > 0 ? [success, error].filter(Boolean).join(' · ') : error)
+    return failed
+  }, [showNotice])
+
+  const executeRelocation = async (destinationMountId: string, destinationPath: string, mode: 'move' | 'copy') => {
     if (!workspace.activeMountId || pendingFiles.length === 0) return
     setOperationBusy(true)
     try {
-      const results = await Promise.allSettled(
-        pendingFiles.map((file) =>
-          koofr.moveEntry(workspace.activeMountId, file.path, destinationMountId, destinationPath),
-        ),
-      )
-      const moved = results.filter((result) => result.status === 'fulfilled').length
-      const failed = results.filter((result) => result.status === 'rejected')
+      await relocateFiles(pendingFiles, workspace.activeMountId, destinationMountId, destinationPath, mode)
       setModalKind(null)
-      if (failed.length === 0) {
-        showNotice(`已移动 ${moved} 个项目`)
-      } else {
-        const prefix = moved > 0 ? `已移动 ${moved} 个项目；` : ''
-        showNotice(`${prefix}${commandErrorMessage(failed[0]?.reason, '其余项目移动失败。')}`)
-      }
     } finally {
-      await workspace.refresh()
+      await workspace.refreshCurrent()
       setOperationBusy(false)
     }
   }
 
-  const executeCopy = async (destinationMountId: string, destinationPath: string) => {
-    if (!workspace.activeMountId || pendingFiles.length === 0) return
-    setOperationBusy(true)
+  const stageClipboard = useCallback((files: RemoteFile[], mode: FileClipboard['mode']) => {
+    if (!workspace.activeMountId || !files.length) return
+    setFileClipboard({ mode, mountId: workspace.activeMountId, path: workspace.path, files })
+    showNotice(mode === 'cut' ? `已剪切 ${files.length} 个项目` : `已复制 ${files.length} 个项目到剪贴板`)
+  }, [showNotice, workspace.activeMountId, workspace.path])
+
+  const canPaste = !!fileClipboard && !!workspace.activeMountId && workspace.status === 'ready'
+    && !pasting && !operationBusy
+    && (fileClipboard.mountId !== workspace.activeMountId || fileClipboard.path !== workspace.path)
+  const pasteClipboard = useCallback(async () => {
+    if (!fileClipboard || !canPaste || pasteInFlight.current) return
+    pasteInFlight.current = true
+    setPasting(true)
     try {
-      const results = await Promise.allSettled(
-        pendingFiles.map((file) =>
-          koofr.copyEntry(workspace.activeMountId, file.path, destinationMountId, destinationPath),
-        ),
+      const failed = await relocateFiles(
+        fileClipboard.files, fileClipboard.mountId, workspace.activeMountId, workspace.path,
+        fileClipboard.mode === 'cut' ? 'move' : 'copy',
       )
-      const copied = results.filter((result) => result.status === 'fulfilled').length
-      const failed = results.filter((result) => result.status === 'rejected')
-      setModalKind(null)
-      if (failed.length === 0) {
-        showNotice(`已复制 ${copied} 个项目`)
-      } else {
-        const prefix = copied > 0 ? `已复制 ${copied} 个项目；` : ''
-        showNotice(`${prefix}${commandErrorMessage(failed[0]?.reason, '其余项目复制失败。')}`)
+      if (fileClipboard.mode === 'cut') {
+        setFileClipboard((current) => current !== fileClipboard ? current
+          : failed.length ? { ...current, files: failed } : null)
       }
+      await workspace.refreshCurrent()
     } finally {
-      await workspace.refresh()
-      setOperationBusy(false)
+      pasteInFlight.current = false
+      setPasting(false)
     }
-  }
+  }, [canPaste, fileClipboard, relocateFiles, workspace.activeMountId, workspace.path, workspace.refreshCurrent])
+
+  const clipboard = useMemo(() => ({
+    canPaste,
+    cutPaths: new Set(fileClipboard?.mode === 'cut' && fileClipboard.mountId === workspace.activeMountId
+      ? fileClipboard.files.map((file) => file.path) : []),
+    stage: stageClipboard,
+    paste: () => void pasteClipboard(),
+  }), [canPaste, fileClipboard, pasteClipboard, stageClipboard, workspace.activeMountId])
 
   const openLocatedFile = useCallback((file: LocatedFile) => {
     const segments = file.path.split('/').filter(Boolean)
@@ -695,6 +802,12 @@ function App() {
       : segments.length <= 1 ? '/' : `/${segments.slice(0, -1).join('/')}`
     setActiveView('files')
     void workspace.loadDirectory(file.mountId, targetPath)
+  }, [workspace.loadDirectory])
+
+  const locateSearchResult = useCallback((file: LocatedFile) => {
+    setSearchOpen(false)
+    setActiveView('files')
+    void workspace.loadDirectory(file.mountId, file.path.slice(0, file.path.lastIndexOf('/')) || '/')
   }, [workspace.loadDirectory])
 
   const openFileToolsLocation = useCallback((mountId: string, path: string, directory: boolean) => {
@@ -799,7 +912,7 @@ function App() {
     [handleUpload],
   )
   const handleWorkspaceDownload = useCallback(
-    (file: RemoteFile) => void handleDownload(file, workspace.activeMountId),
+    (file: RemoteFile | RemoteFile[]) => void handleDownload(file, workspace.activeMountId),
     [handleDownload, workspace.activeMountId],
   )
   const handleWorkspacePreview = useCallback(
@@ -992,6 +1105,11 @@ function App() {
               onMove={openMove}
               onCopy={openCopy}
               onDelete={openDelete}
+              onSearch={openSearch}
+              canGoBack={workspace.canGoBack}
+              canGoForward={workspace.canGoForward}
+              onHistory={workspace.goInHistory}
+              clipboard={clipboard}
             />
           )}
           {transferVisible ? (
@@ -1020,10 +1138,18 @@ function App() {
 
       {notice ? <div ref={toastRef} className="toast" role="status" popover="manual">{notice}</div> : null}
 
+      {authState === 'signedIn' && searchOpen ? (
+        <CloudSearchDialog mounts={workspace.mounts} currentMountId={workspace.activeMountId} currentPath={workspace.path}
+          onClose={() => setSearchOpen(false)} onLocate={locateSearchResult}
+          onPreview={handleCollectionPreview} onDownload={handleCollectionDownload} />
+      ) : null}
+
       {authState === 'signedIn' && modalKind === 'download' && pendingDownload ? (
         <DownloadDestinationDialog
-          fileName={pendingDownload.file.name}
-          initialDirectory={downloadDirectory}
+          fileName={pendingDownload.files[0].name}
+          itemCount={pendingDownload.files.length}
+          conflictStrategy={settings?.downloadConflictStrategy}
+          initialDirectory={pendingDownload.directory}
           initialAskEveryTime={settings?.askDownloadLocation ?? true}
           busy={downloadBusy}
           error={downloadError}
@@ -1037,16 +1163,38 @@ function App() {
         />
       ) : null}
 
+      {authState === 'signedIn' && modalKind === 'uploadDrop' && pendingDrop ? (
+        <Modal
+          title="上传拖入的项目"
+          actionLabel="开始上传"
+          secondaryActionLabel="取消"
+          onClose={() => {
+            void koofr.discardUploadSelection(pendingDrop.selections).catch(() => {})
+            setPendingDrop(null)
+            setModalKind(null)
+          }}
+          onAction={() => {
+            startUploadBatch(pendingDrop.selections, pendingDrop.mountId, pendingDrop.path)
+            setPendingDrop(null)
+            setModalKind(null)
+          }}
+        >
+          <p>上传 {pendingDrop.selections.length} 个项目到 <strong translate="no">
+            {workspace.mounts.find((mount) => mount.id === pendingDrop.mountId)?.name} {pendingDrop.path}
+          </strong></p>
+          <ul className="upload-drop__items">
+            {pendingDrop.selections.map((selection) => <li key={selection.grantId} translate="no">{selection.fileName}</li>)}
+          </ul>
+        </Modal>
+      ) : null}
+
       {authState === 'signedIn' && modalKind === 'splitPrompt' && pendingSplitUpload ? (
         <Modal
           title="这是一个大文件"
           actionLabel="使用分卷上传"
           secondaryActionLabel="直接上传"
           onSecondaryAction={uploadPendingAsSingleFile}
-          onClose={() => {
-            setModalKind(null)
-            setPendingSplitUpload(null)
-          }}
+          onClose={dismissSplitUpload}
           onAction={() => setModalKind('splitUpload')}
         >
           <p>
@@ -1060,10 +1208,7 @@ function App() {
         <SplitUploadDialog
           fileName={pendingSplitUpload.selection.fileName}
           defaultPartMiB={settings?.defaultSplitPartMib ?? 64}
-          onClose={() => {
-            setModalKind(null)
-            setPendingSplitUpload(null)
-          }}
+          onClose={dismissSplitUpload}
           onConfirm={confirmSplitUpload}
         />
       ) : null}
@@ -1151,7 +1296,7 @@ function App() {
           busy={operationBusy}
           mode={modalKind}
           onClose={() => setModalKind(null)}
-          onConfirm={(mntId, path) => void (modalKind === 'copy' ? executeCopy(mntId, path) : executeMove(mntId, path))}
+          onConfirm={(mntId, path) => void executeRelocation(mntId, path, modalKind)}
         />
       ) : null}
 

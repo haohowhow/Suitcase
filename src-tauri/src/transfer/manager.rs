@@ -18,6 +18,7 @@ const MAX_CONCURRENCY: usize = 16;
 
 pub struct TransferManager {
     active: Mutex<HashMap<String, TransferControl>>,
+    closing: AtomicBool,
     upload_gate: Arc<DynamicGate>,
     download_gate: Arc<DynamicGate>,
     bandwidth: BandwidthLimiter,
@@ -27,6 +28,7 @@ impl Default for TransferManager {
     fn default() -> Self {
         Self {
             active: Mutex::new(HashMap::new()),
+            closing: AtomicBool::new(false),
             upload_gate: Arc::new(DynamicGate::new(2)),
             download_gate: Arc::new(DynamicGate::new(3)),
             bandwidth: BandwidthLimiter::default(),
@@ -136,6 +138,9 @@ impl TransferManager {
     pub fn register(&self, transfer_id: &str) -> Result<CancellationToken, AppError> {
         validate_transfer_id(transfer_id)?;
         let mut active = self.active();
+        if self.closing.load(Ordering::Acquire) {
+            return Err(AppError::Cancelled);
+        }
         if active.contains_key(transfer_id) {
             return Err(AppError::DuplicateTransfer);
         }
@@ -216,6 +221,11 @@ impl TransferManager {
         }
     }
 
+    pub fn close(&self) {
+        self.closing.store(true, Ordering::Release);
+        self.pause_all();
+    }
+
     /// Waits until every transfer has released its ID, or `limit` has passed.
     /// Returns whether all of them stopped in time.
     pub async fn wait_until_idle(&self, limit: std::time::Duration) -> bool {
@@ -276,6 +286,20 @@ fn validate_transfer_id(transfer_id: &str) -> Result<(), AppError> {
 mod tests {
     use super::TransferManager;
     use crate::transfer::TransferDirection;
+
+    #[test]
+    fn closing_stops_active_work_and_refuses_new_transfers() {
+        let manager = TransferManager::default();
+        let id = uuid::Uuid::new_v4().to_string();
+        let token = manager.register(&id).expect("register active transfer");
+        manager.close();
+        assert!(token.is_cancelled());
+        assert!(manager.was_paused(&id));
+        assert!(matches!(
+            manager.register(&uuid::Uuid::new_v4().to_string()),
+            Err(crate::error::AppError::Cancelled)
+        ));
+    }
 
     #[test]
     fn transfer_ids_are_unique_and_cancellable() {

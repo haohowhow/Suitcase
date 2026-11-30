@@ -12,7 +12,9 @@ use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
 use crate::{
     error::AppError,
-    file_ops::{LocalUploadPath, MountId, RemoteName, RemotePath},
+    file_ops::{
+        LocalUploadPath, MountId, RemoteName, RemotePath, is_reparse_point, upload_metadata,
+    },
     koofr_api::KoofrApi,
 };
 
@@ -207,9 +209,68 @@ async fn upload_inner(
     local_path: LocalUploadPath,
     progress: Arc<AtomicU64>,
 ) -> Result<TransferResult, AppError> {
+    let meter = UploadMeter {
+        app,
+        transfer_id,
+        cancel,
+        progress,
+        completed_bytes: 0,
+        total_bytes: None,
+        expected_size: None,
+    };
+    let (file, total) = upload_item(api, &mount_id, &directory, &local_path, meter).await?;
+    Ok(TransferResult {
+        transfer_id: transfer_id.to_owned(),
+        bytes_transferred: total,
+        file: Some(file),
+        integrity_status: super::IntegrityStatus::NotRequested,
+        local_path: None,
+    })
+}
+
+pub(super) struct UploadMeter<'a> {
+    pub app: &'a AppHandle,
+    pub transfer_id: &'a str,
+    pub cancel: &'a CancellationToken,
+    pub progress: Arc<AtomicU64>,
+    pub completed_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub expected_size: Option<u64>,
+}
+
+pub(super) async fn upload_item(
+    api: &KoofrApi,
+    mount_id: &MountId,
+    directory: &RemotePath,
+    local_path: &LocalUploadPath,
+    meter: UploadMeter<'_>,
+) -> Result<(crate::koofr_api::FileInfo, u64), AppError> {
+    let UploadMeter {
+        app,
+        transfer_id,
+        cancel,
+        progress,
+        completed_bytes,
+        total_bytes,
+        expected_size,
+    } = meter;
     let file_name = RemoteName::parse(local_path.file_name()?)?;
-    let file = tokio::fs::File::open(local_path.as_path()).await?;
-    let total = file.metadata().await?.len();
+    let before = upload_metadata(local_path.as_path()).await?;
+    let mut options = tokio::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    let file = options.open(local_path.as_path()).await?;
+    let metadata = file.metadata().await?;
+    if !metadata.is_file()
+        || is_reparse_point(&metadata)
+        || metadata.len() != expected_size.unwrap_or(before.len())
+    {
+        return Err(AppError::InvalidInput("local upload file changed"));
+    }
+    upload_metadata(local_path.as_path()).await?;
+    let total = metadata.len();
+    let overall_total = total_bytes.or(Some(total));
     let app_for_stream = app.clone();
     let id_for_stream = transfer_id.to_owned();
     let cancel_for_stream = cancel.clone();
@@ -218,8 +279,8 @@ async fn upload_inner(
         transfer_id,
         TransferDirection::Upload,
         TransferState::Running,
-        0,
-        Some(total),
+        completed_bytes,
+        overall_total,
     );
     let watched_progress = progress.clone();
     let stream = ReaderStream::new(file).and_then(move |chunk| {
@@ -239,25 +300,21 @@ async fn upload_inner(
                 &transfer_id,
                 TransferDirection::Upload,
                 TransferState::Running,
-                previous.saturating_add(chunk.len() as u64),
-                Some(total),
+                completed_bytes
+                    .saturating_add(previous)
+                    .saturating_add(chunk.len() as u64),
+                overall_total,
             );
             Ok(chunk)
         }
     });
     let body = reqwest::Body::wrap_stream(stream);
     let file_info = tokio::select! {
-        result = api.upload(&mount_id, &directory, &file_name, body, total) => result?,
+        result = api.upload(mount_id, directory, &file_name, body, total) => result?,
         () = cancel.cancelled() => return Err(AppError::Cancelled),
         error = stall_watchdog(&watched_progress, UPLOAD_STALL_LIMIT) => return Err(error),
     };
-    Ok(TransferResult {
-        transfer_id: transfer_id.to_owned(),
-        bytes_transferred: total,
-        file: Some(file_info),
-        integrity_status: super::IntegrityStatus::NotRequested,
-        local_path: None,
-    })
+    Ok((file_info, total))
 }
 
 /// Decides what happens to the checkpoint of a whole-file upload once it stops.

@@ -1,4 +1,4 @@
-import { isDirectory } from '../files/filePresentation'
+import { isDirectory } from '../../utils/format'
 import { koofr } from '../../services/koofr'
 import type {
   DownloadConflictStrategy,
@@ -18,6 +18,7 @@ export async function beginDownload(
   mountId: string,
   downloadDirectory: string,
   conflictStrategy?: DownloadConflictStrategy,
+  transferId?: string,
 ): Promise<StartedDownload> {
   if (isDirectory(file)) {
     const selection = await koofr.prepareDownloadFolder(
@@ -26,7 +27,7 @@ export async function beginDownload(
       conflictStrategy,
     )
     return {
-      ...koofr.downloadFolder(mountId, file.path, selection.grantId),
+      ...koofr.downloadFolder(mountId, file.path, selection.grantId, transferId),
       localKind: 'folder',
       localPath: selection.localPath ?? selection.fileName,
     }
@@ -38,7 +39,7 @@ export async function beginDownload(
     conflictStrategy,
   )
   return {
-    ...koofr.downloadFile(mountId, file.path, selection.grantId),
+    ...koofr.downloadFile(mountId, file.path, selection.grantId, transferId),
     localKind: 'file',
     localPath: selection.localPath ?? selection.fileName,
   }

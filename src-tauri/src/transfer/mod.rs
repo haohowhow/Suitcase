@@ -1,6 +1,7 @@
 mod checkpoint;
 mod checkpoint_snapshot;
 mod download;
+mod folder_upload;
 mod integrity;
 mod limiter;
 mod manager;
@@ -19,6 +20,7 @@ mod vault;
 
 pub use checkpoint::{RecoveryKind, ResumableTransfer, TransferCheckpointStore};
 pub use download::{download, resume_download};
+pub use folder_upload::upload_folder;
 pub use integrity::verify_file_integrity;
 pub use limiter::BandwidthLimiter;
 pub use manager::TransferManager;

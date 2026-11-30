@@ -14,6 +14,15 @@ interface WorkspaceState {
   lastSyncedAt: Date | null
 }
 
+interface Location {
+  mountId: string
+  path: string
+}
+
+function sameLocation(left: Location | undefined, right: Location) {
+  return left?.mountId === right.mountId && left.path === right.path
+}
+
 const initialState: WorkspaceState = {
   mounts: [],
   activeMountId: '',
@@ -34,6 +43,20 @@ function chooseInitialMount(mounts: KoofrMount[]) {
 export function useKoofrWorkspace(enabled: boolean) {
   const [state, setState] = useState<WorkspaceState>(initialState)
   const requestSequence = useRef(0)
+  const history = useRef<{ locations: Location[]; index: number }>({ locations: [], index: -1 })
+  const [navigation, setNavigation] = useState({ canGoBack: false, canGoForward: false })
+
+  const updateHistory = useCallback((locations: Location[], index: number) => {
+    history.current = { locations, index }
+    setNavigation({ canGoBack: index > 0, canGoForward: index < locations.length - 1 })
+  }, [])
+
+  const rememberLocation = useCallback((location: Location) => {
+    const { locations, index } = history.current
+    if (sameLocation(locations[index], location)) return
+    const next = [...locations.slice(Math.max(0, index - 98), index + 1), location]
+    updateHistory(next, next.length - 1)
+  }, [updateHistory])
 
   const initialize = useCallback(async (forceRefresh = false) => {
     const requestId = ++requestSequence.current
@@ -41,6 +64,7 @@ export function useKoofrWorkspace(enabled: boolean) {
 
     try {
       const mounts = await koofr.listMounts(forceRefresh)
+      if (requestId !== requestSequence.current) return
       const activeMount = chooseInitialMount(mounts)
       if (!activeMount) {
         if (requestId === requestSequence.current) {
@@ -51,6 +75,7 @@ export function useKoofrWorkspace(enabled: boolean) {
 
       const files = await koofr.listFiles(activeMount.id, '/', forceRefresh)
       if (requestId !== requestSequence.current) return
+      rememberLocation({ mountId: activeMount.id, path: '/' })
       setState({
         mounts,
         activeMountId: activeMount.id,
@@ -68,9 +93,9 @@ export function useKoofrWorkspace(enabled: boolean) {
         error: commandErrorMessage(error, '无法读取 Koofr 文件，请稍后重试。'),
       }))
     }
-  }, [])
+  }, [rememberLocation])
 
-  const loadDirectory = useCallback(async (mountId: string, path: string, forceRefresh = false) => {
+  const readDirectory = useCallback(async (mountId: string, path: string, forceRefresh = false) => {
     const requestId = ++requestSequence.current
     setState((current) => {
       const sameLocation = current.activeMountId === mountId && current.path === path
@@ -106,30 +131,35 @@ export function useKoofrWorkspace(enabled: boolean) {
     }
   }, [])
 
+  const loadDirectory = useCallback((mountId: string, path: string, forceRefresh = false) => {
+    rememberLocation({ mountId, path })
+    return readDirectory(mountId, path, forceRefresh)
+  }, [readDirectory, rememberLocation])
+
+  const goInHistory = useCallback((direction: -1 | 1) => {
+    const { locations, index } = history.current
+    const target = locations[index + direction]
+    if (!target) return
+    updateHistory(locations, index + direction)
+    void readDirectory(target.mountId, target.path)
+  }, [readDirectory, updateHistory])
+
   const refresh = useCallback(() => {
     if (!state.activeMountId) return Promise.resolve()
     return loadDirectory(state.activeMountId, state.path, true)
   }, [loadDirectory, state.activeMountId, state.path])
 
-  // Long-running work (an upload, a resumed transfer) finishes after the user may
-  // have navigated elsewhere. These two read the location at call time instead of
-  // capturing it, so a late refresh never moves the view back to an old folder.
-  const locationRef = useRef({ activeMountId: state.activeMountId, path: state.path })
-  useEffect(() => {
-    locationRef.current = { activeMountId: state.activeMountId, path: state.path }
-  }, [state.activeMountId, state.path])
-
   const refreshCurrent = useCallback(() => {
-    const { activeMountId, path } = locationRef.current
-    if (!activeMountId) return Promise.resolve()
-    return loadDirectory(activeMountId, path, true)
-  }, [loadDirectory])
+    const { locations, index } = history.current
+    const current = locations[index]
+    return current ? readDirectory(current.mountId, current.path, true) : Promise.resolve()
+  }, [readDirectory])
 
   const refreshIfAt = useCallback((mountId: string, path: string) => {
-    const current = locationRef.current
-    if (current.activeMountId !== mountId || current.path !== path) return Promise.resolve()
-    return loadDirectory(mountId, path, true)
-  }, [loadDirectory])
+    const { locations, index } = history.current
+    if (!sameLocation(locations[index], { mountId, path })) return Promise.resolve()
+    return readDirectory(mountId, path, true)
+  }, [readDirectory])
 
   useEffect(() => {
     if (enabled) {
@@ -137,11 +167,14 @@ export function useKoofrWorkspace(enabled: boolean) {
     } else {
       requestSequence.current += 1
       setState(initialState)
+      updateHistory([], -1)
     }
-  }, [enabled, initialize])
+  }, [enabled, initialize, updateHistory])
 
   return {
     ...state,
+    ...navigation,
+    goInHistory,
     initialize,
     loadDirectory,
     refresh,
