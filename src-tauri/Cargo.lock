@@ -2541,6 +2541,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "libraw-sys"
+version = "0.21.1"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "libredox"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4376,7 +4383,6 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 name = "suitcase"
 version = "26.3.1"
 dependencies = [
- "cc",
  "chardetng",
  "data-encoding",
  "encoding_rs",
@@ -4385,6 +4391,7 @@ dependencies = [
  "httpmock",
  "image",
  "keyring-core",
+ "libraw-sys",
  "md-5",
  "notify",
  "reqwest",

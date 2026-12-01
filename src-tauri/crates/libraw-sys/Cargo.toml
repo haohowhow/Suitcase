@@ -1,0 +1,10 @@
+[package]
+name = "libraw-sys"
+version = "0.21.1"
+edition = "2024"
+rust-version = "1.88"
+license = "CDDL-1.0"
+publish = false
+
+[build-dependencies]
+cc = "1.2.56"

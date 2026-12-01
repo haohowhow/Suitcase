@@ -154,24 +154,22 @@ src-tauri/target/release/bundle/nsis/Suitcase_<version>_x64-setup.exe
 npm run check
 ```
 
-按顺序执行：
+通过 `scripts/check.mjs` 并行执行前端与 Rust 检查（自动清除可能影响 Windows 还原脚本测试的 `NoDefaultCurrentDirectoryInExePath`）：
 
-1. **ESLint**（`npm run lint`）
-2. **Vitest**（`npm run test`）
-3. **TypeScript 与 Vite 生产构建**（`npm run build`）
-4. **`cargo fmt --check`**
-5. **Clippy**，警告视为错误（`-D warnings`）
-6. **Rust 单元测试**（`cargo test`）
+1. 并行执行 **TypeScript 与 Vite 生产构建**（`npm run build`）与 **`cargo fmt --all --check`**，快速捕获类型与格式错误并生成稳定的 `dist/`；
+2. 通过后，将 **ESLint**（`npm run lint`）、**Vitest**（`npm run test`）与 workspace 范围的 **Clippy**（`-D warnings`）及 **Rust 单元测试**（`cargo test --workspace`）并行执行。
 
-任一步骤失败，整个流程立即终止。
+任一步骤失败均会汇总输出并以非零状态退出。
 
 ### 单独执行
 
 ```powershell
-npm run lint            # 仅执行 ESLint
-npm run test            # 仅执行前端测试
-npm run build           # 仅执行前端类型检查与构建
-npm run check:rust      # 仅执行 Rust 三项检查（fmt + clippy + test）
+npm run lint                                 # 仅执行 ESLint
+npm run test                                 # 仅执行前端测试
+npm run build                                # 仅执行前端类型检查与构建
+npm run check:rust                           # 仅执行 Rust 三项检查（fmt + clippy + test）
+npm run build:portable -- --skip-frontend    # 复用已有 dist/ 直接构建并打包便携压缩包
+npm run release:build                        # 并行执行完整检查后直接复用 dist/ 构建便携包
 ```
 
 ### 快速验证

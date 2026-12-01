@@ -31,9 +31,10 @@
 
 ```powershell
 npm ci
-npm run check
-npm run build:portable
+npm run release:build
 ```
+
+`npm run release:build` 会先并行运行全量检查（`npm run check`），随后直接复用已构建的前端 `dist/` 执行 Rust Release 编译与便携打包，避免重复构建前端；如需分步执行，也可依次运行 `npm run check` 与 `npm run build:portable -- --skip-frontend`。
 
 构建产物位于 `src-tauri/target/release/bundle/portable/`，包含 `Suitcase_<version>_x64-portable.zip` 与 `SHA256SUMS`。请在本机解压验证启动与关键操作；自动化检查不能替代 GUI 验收。
 

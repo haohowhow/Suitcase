@@ -1,10 +1,16 @@
 use std::{
-    ffi::{c_int, c_uchar, c_ushort, c_void},
+    ffi::{c_int, c_void},
     io::Cursor,
     sync::Mutex,
 };
 
 use image::{DynamicImage, ImageFormat, ImageReader, RgbImage};
+use libraw_sys::{
+    libraw_close, libraw_dcraw_clear_mem, libraw_dcraw_make_mem_image, libraw_dcraw_make_mem_thumb,
+    libraw_dcraw_process, libraw_init, libraw_open_buffer, libraw_set_demosaic,
+    libraw_set_half_size, libraw_set_output_bps, libraw_set_output_color, libraw_set_use_camera_wb,
+    libraw_unpack, libraw_unpack_thumb,
+};
 
 use crate::error::AppError;
 
@@ -16,41 +22,6 @@ const LIBRAW_SUCCESS: c_int = 0;
 const LIBRAW_IMAGE_JPEG: c_int = 1;
 const LIBRAW_IMAGE_BITMAP: c_int = 2;
 static RAW_DECODE_LOCK: Mutex<()> = Mutex::new(());
-
-#[repr(C)]
-struct LibRawProcessedImage {
-    image_type: c_int,
-    height: c_ushort,
-    width: c_ushort,
-    colors: c_ushort,
-    bits: c_ushort,
-    data_size: u32,
-    data: [c_uchar; 1],
-}
-
-#[link(name = "libraw_static", kind = "static")]
-unsafe extern "C" {
-    fn libraw_init(flags: c_int) -> *mut c_void;
-    fn libraw_close(data: *mut c_void);
-    fn libraw_open_buffer(data: *mut c_void, buffer: *const c_void, size: usize) -> c_int;
-    fn libraw_unpack(data: *mut c_void) -> c_int;
-    fn libraw_unpack_thumb(data: *mut c_void) -> c_int;
-    fn libraw_dcraw_process(data: *mut c_void) -> c_int;
-    fn libraw_dcraw_make_mem_thumb(
-        data: *mut c_void,
-        error_code: *mut c_int,
-    ) -> *mut LibRawProcessedImage;
-    fn libraw_dcraw_make_mem_image(
-        data: *mut c_void,
-        error_code: *mut c_int,
-    ) -> *mut LibRawProcessedImage;
-    fn libraw_dcraw_clear_mem(image: *mut LibRawProcessedImage);
-    fn libraw_set_half_size(data: *mut c_void, value: c_int);
-    fn libraw_set_use_camera_wb(data: *mut c_void, value: c_int);
-    fn libraw_set_demosaic(data: *mut c_void, value: c_int);
-    fn libraw_set_output_bps(data: *mut c_void, value: c_int);
-    fn libraw_set_output_color(data: *mut c_void, value: c_int);
-}
 
 struct LibRawGuard(*mut c_void);
 

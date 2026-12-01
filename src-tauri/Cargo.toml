@@ -9,10 +9,9 @@ rust-version = "1.88"
 
 [lib]
 name = "suitcase_lib"
-crate-type = ["lib", "cdylib", "staticlib"]
+crate-type = ["lib"]
 
 [build-dependencies]
-cc = "1.2.56"
 tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
@@ -23,6 +22,7 @@ data-encoding = "2.9.0"
 encoding_rs = "0.8.35"
 image = { version = "0.25.9", default-features = false, features = ["jpeg", "png", "tiff"] }
 keyring-core = "1.0.0"
+libraw-sys = { path = "crates/libraw-sys" }
 md-5 = "0.10.6"
 notify = "8.0.0"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "multipart", "query", "rustls", "stream"] }
@@ -49,3 +49,6 @@ zeroize = "1.8.2"
 [dev-dependencies]
 httpmock = "0.8.2"
 tokio = { version = "1.50.0", features = ["test-util"] }
+
+[workspace]
+members = [".", "crates/libraw-sys"]
