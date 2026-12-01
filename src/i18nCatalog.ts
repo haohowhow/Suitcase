@@ -504,6 +504,12 @@ export const catalog: Record<string, string> = {
   '个分卷': 'parts',
   '卷': 'parts',
   '· 正在完成': '· finishing',
+  '下载并还原为原文件': 'Download and restore original file',
+  '文件夹中发现分卷包': 'Split packages found in folder',
+  '按分卷包下载': 'Download as split packages',
+  '还原后，原文件会保存到分卷包所在的上一级目录。': 'Restored files are saved in the folders containing their split packages.',
+  '无法提交分卷包下载选项，请重试。': 'Could not submit your split package choice. Try again.',
+  '正在校验还原文件的 SHA-256': 'Verifying the restored file’s SHA-256',
   '正在计算整文件校验值': 'Calculating full-file checksum',
   '正在核对和上传辅助文件': 'Checking and uploading support files',
   '预计不到 1 分钟': 'Less than 1 minute remaining',
@@ -1212,6 +1218,7 @@ const rowVerbs: Record<string, string> = {
 }
 
 export const patterns: readonly Pattern[] = [
+  [/^(\d+) 个分卷包可还原为原文件。$/, (m) => `${m[1]} ${plural(m[1], 'split package', 'split packages')} can be restored to the original files.`],
   [/^已剪切 (\d+) 个项目$/, (m) => `Cut ${m[1]} ${plural(m[1], 'item', 'items')}`],
   [/^已复制 (\d+) 个项目到剪贴板$/, (m) => `Copied ${m[1]} ${plural(m[1], 'item', 'items')} to the clipboard`],
   [/^定位 (.*) 所在文件夹$/s, (m) => `Show containing folder for ${m[1]}`],

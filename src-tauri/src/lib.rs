@@ -20,6 +20,7 @@ mod metadata_cache;
 mod preview_decode;
 mod settings;
 mod split_commands;
+mod split_download_commands;
 mod stream_commands;
 mod stream_session;
 mod sync;
@@ -49,6 +50,9 @@ pub struct AppState {
     file_tools: file_tools::FileTools,
     download_history: DownloadHistoryStore,
     transfers: TransferManager,
+    folder_split_choices: folder_download::FolderSplitChoices,
+    folder_scan_slots: tokio::sync::Semaphore,
+    split_package_probes: split_download_commands::SplitPackageProbes,
     transfer_checkpoints: TransferCheckpointStore,
     settings: SettingsStore,
     cache: MetadataCache,
@@ -193,7 +197,8 @@ pub fn run() {
             let transfer_checkpoints =
                 TransferCheckpointStore::load(data_dir.join("transfer-checkpoints.json"));
             tauri::async_runtime::block_on(
-                transfer_checkpoints.cleanup_expired(download_behavior.keep_failed_part_days),
+                transfer_checkpoints
+                    .cleanup_expired(download_behavior.keep_failed_part_days, &transfers),
             )?;
             let sync = sync::SyncManager::load(data_dir.join("sync-state.sqlite3"))?;
             app.manage(AppState {
@@ -202,6 +207,9 @@ pub fn run() {
                 file_tools: file_tools::FileTools::default(),
                 download_history,
                 transfers,
+                folder_split_choices: folder_download::FolderSplitChoices::default(),
+                folder_scan_slots: tokio::sync::Semaphore::new(3),
+                split_package_probes: split_download_commands::SplitPackageProbes::default(),
                 transfer_checkpoints,
                 settings,
                 cache,
@@ -287,6 +295,10 @@ pub fn run() {
             commands::prepare_download_location,
             folder_commands::select_download_folder,
             folder_commands::prepare_download_folder,
+            split_download_commands::begin_split_package_scan,
+            split_download_commands::scan_split_packages,
+            split_download_commands::cancel_split_package_scan,
+            split_download_commands::prepare_split_download,
             commands::list_mounts,
             commands::list_files,
             commands::list_recent,
@@ -308,6 +320,8 @@ pub fn run() {
             split_commands::upload_split_file,
             commands::download_file,
             folder_commands::download_folder,
+            folder_commands::reply_folder_split_offer,
+            split_download_commands::download_split_package,
             commands::open_downloaded_file,
             commands::open_downloaded_folder,
             commands::cancel_transfer,

@@ -1,4 +1,4 @@
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, ipc::Channel};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
@@ -6,7 +6,10 @@ use crate::{
     download_history::{DownloadLocalKind, NewDownloadHistoryItem},
     error::{AppError, CommandError},
     file_ops::{MountId, RemoteName, RemotePath, safe_suggested_file_name},
-    folder_download::{self, FolderDownloadContext, FolderDownloadRequest, FolderDownloadTarget},
+    folder_download::{
+        self, FolderDownloadContext, FolderDownloadRequest, FolderDownloadTarget,
+        FolderSplitChoice, FolderSplitOffer,
+    },
     local_access::LocalFileSelection,
     transfer::{self, NetworkRetryPolicy, TransferResult},
 };
@@ -77,6 +80,7 @@ pub async fn download_folder(
     mount_id: String,
     remote_path: String,
     local_path_grant: String,
+    split_offer: Channel<FolderSplitOffer>,
 ) -> CommandResult<TransferResult> {
     let mount_id = MountId::parse(mount_id).map_err(CommandError::from)?;
     let remote_path = RemotePath::parse(remote_path).map_err(CommandError::from)?;
@@ -120,6 +124,7 @@ pub async fn download_folder(
             mount_id,
             remote_path,
             target,
+            split_offer,
         },
     )
     .await
@@ -135,4 +140,13 @@ pub async fn download_folder(
         .remember_download(&transfer_id, completed_path)
         .map_err(CommandError::from)?;
     Ok(result)
+}
+
+#[tauri::command]
+pub fn reply_folder_split_offer(
+    state: State<'_, AppState>,
+    request_id: uuid::Uuid,
+    choice: FolderSplitChoice,
+) -> bool {
+    state.folder_split_choices.reply(request_id, choice)
 }

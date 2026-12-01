@@ -5,22 +5,47 @@ use std::{
         Mutex,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use serde::Serialize;
 
-use crate::error::AppError;
+use crate::{
+    error::AppError,
+    file_ops::{LocalDownloadPath, MountId, RemotePath},
+    transfer::{SplitManifest, SplitPackageIdentity},
+};
 
 const MAX_PENDING_GRANTS: usize = 4096;
 const MAX_COMPLETED_DOWNLOADS: usize = 100;
+const MAX_PREPARED_SPLIT_DOWNLOADS: usize = 32;
+const SPLIT_GRANT_LIFETIME: Duration = Duration::from_secs(60);
 
 #[derive(Debug)]
 enum LocalPathGrant {
     Upload(PathBuf),
     UploadFolder(PathBuf),
     Download(PathBuf),
+    SplitDownload(Box<SplitDownloadGrant>),
     DownloadDirectory(PathBuf),
     SyncDirectory(PathBuf),
+}
+
+#[derive(Debug)]
+pub struct SplitDownloadGrant {
+    pub target: LocalDownloadPath,
+    pub owner_id: String,
+    pub mount_id: MountId,
+    pub package_path: RemotePath,
+    pub package: SplitPackageIdentity,
+    pub manifest: SplitManifest,
+    pub prepared_at: Instant,
+}
+
+impl SplitDownloadGrant {
+    fn is_current(&self) -> bool {
+        self.prepared_at.elapsed() < SPLIT_GRANT_LIFETIME
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -47,6 +72,19 @@ impl LocalAccessManager {
 
     pub fn grant_download(&self, path: PathBuf) -> Result<LocalFileSelection, AppError> {
         self.insert(LocalPathGrant::Download(path))
+    }
+
+    pub fn grant_split_download(
+        &self,
+        grant: SplitDownloadGrant,
+        generation: u64,
+    ) -> Result<LocalFileSelection, AppError> {
+        self.insert_many(
+            vec![LocalPathGrant::SplitDownload(Box::new(grant))],
+            generation,
+        )?
+        .pop()
+        .ok_or(AppError::LocalData)
     }
 
     pub fn grant_download_directory(&self, path: PathBuf) -> Result<LocalFileSelection, AppError> {
@@ -100,6 +138,20 @@ impl LocalAccessManager {
         if self.generation() != generation {
             return Err(AppError::NotAuthenticated);
         }
+        pending.retain(|_, grant| {
+            !matches!(grant, LocalPathGrant::SplitDownload(split) if !split.is_current())
+        });
+        if grants
+            .iter()
+            .any(|grant| matches!(grant, LocalPathGrant::SplitDownload(_)))
+            && pending
+                .values()
+                .filter(|grant| matches!(grant, LocalPathGrant::SplitDownload(_)))
+                .count()
+                >= MAX_PREPARED_SPLIT_DOWNLOADS
+        {
+            return Err(AppError::LocalData);
+        }
         if pending.len() + grants.len() > MAX_PENDING_GRANTS {
             return Err(AppError::InvalidInput("too many pending local path grants"));
         }
@@ -126,12 +178,13 @@ impl LocalAccessManager {
 
     fn describe(grant: &LocalPathGrant) -> Result<LocalFileSelection, AppError> {
         let is_directory = matches!(grant, LocalPathGrant::UploadFolder(_));
-        let path = match grant {
+        let path: &std::path::Path = match grant {
             LocalPathGrant::Upload(path)
             | LocalPathGrant::UploadFolder(path)
             | LocalPathGrant::Download(path)
             | LocalPathGrant::DownloadDirectory(path)
             | LocalPathGrant::SyncDirectory(path) => path,
+            LocalPathGrant::SplitDownload(grant) => grant.target.as_path(),
         };
         let file_name = path
             .file_name()
@@ -142,6 +195,7 @@ impl LocalAccessManager {
         let local_path = matches!(
             grant,
             LocalPathGrant::Download(_)
+                | LocalPathGrant::SplitDownload(_)
                 | LocalPathGrant::DownloadDirectory(_)
                 | LocalPathGrant::SyncDirectory(_)
         )
@@ -184,6 +238,13 @@ impl LocalAccessManager {
         }
     }
 
+    pub fn take_split_download(&self, grant_id: &str) -> Result<SplitDownloadGrant, AppError> {
+        match self.take(grant_id)? {
+            LocalPathGrant::SplitDownload(grant) if grant.is_current() => Ok(*grant),
+            _ => Err(AppError::InvalidInput("split download path grant")),
+        }
+    }
+
     pub fn take_download_directory(&self, grant_id: &str) -> Result<PathBuf, AppError> {
         match self.take(grant_id)? {
             LocalPathGrant::DownloadDirectory(path) => Ok(path),
@@ -207,6 +268,9 @@ impl LocalAccessManager {
             .values()
             .filter_map(|grant| match grant {
                 LocalPathGrant::Download(path) => Some(crate::file_ops::local_path_key(path)),
+                LocalPathGrant::SplitDownload(grant) if grant.is_current() => {
+                    Some(crate::file_ops::local_path_key(grant.target.as_path()))
+                }
                 _ => None,
             })
             .collect()

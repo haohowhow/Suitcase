@@ -18,14 +18,15 @@ import type { ThemeId } from '../theme'
 import type {
   AppSettings,
   DownloadHistoryItem,
+  FolderSplitChoice,
+  FolderSplitOffer,
   LocalFileSelection,
-  RemoteFile,
   ResumableTransfer,
   TransferProgress,
   TransferResult,
   SyncPairSummary,
 } from '../types/backend'
-import type { SplitUploadSettings, TransferItem } from '../types/files'
+import type { DownloadTarget, SplitUploadSettings, TransferItem } from '../types/files'
 import type { VaultTransferSpec } from '../types/vault'
 import { isDirectory } from '../utils/format'
 import { useLatestRef } from './useLatestRef'
@@ -36,9 +37,19 @@ type TransferUpdate =
 
 interface BatchTask {
   item: TransferItem
-  run: () => Promise<unknown>
+  run: (releaseAdmission: () => void) => Promise<unknown>
   discard?: () => void
   paused?: boolean
+}
+
+interface PendingFolderSplitOffer extends FolderSplitOffer {
+  readonly transferId: string
+  readonly folderName: string
+}
+
+function splitDownloadCannotResume(error: unknown) {
+  return isCommandErrorCode(error, 'split_package_changed')
+    || isCommandErrorCode(error, 'split_file_integrity_error')
 }
 
 function isActiveTransfer(item: TransferItem) {
@@ -57,7 +68,7 @@ export function useTransferManager(
   refreshDirectoryIfCurrent: (mountId: string, path: string) => Promise<void>,
   showNotice: (message: string) => void,
   openDownloadDestination: (
-    files: RemoteFile[],
+    files: DownloadTarget[],
     mountId: string,
     fallbackDirectory: string,
     errorMessage?: string,
@@ -84,6 +95,8 @@ export function useTransferManager(
   const [floatingCompletionVersion, setFloatingCompletionVersion] = useState(0)
   const [downloadBusy, setDownloadBusy] = useState(false)
   const [downloadError, setDownloadError] = useState('')
+  const [folderSplitOffers, setFolderSplitOffers] = useState<PendingFolderSplitOffer[]>([])
+  const [replyingToFolderSplit, setReplyingToFolderSplit] = useState(false)
   const settingsRef = useLatestRef(settings)
   const syncControlRef = useLatestRef(syncControl)
   const pendingBatch = useRef(new Map<string, BatchTask>())
@@ -105,15 +118,19 @@ export function useTransferManager(
       if (task.paused) continue
       pendingBatch.current.delete(id)
       activeBatch.current += 1
-      void task.run().catch((error) => {
+      let admitted = true
+      const releaseAdmission = () => {
+        if (!admitted) return
+        admitted = false
+        activeBatch.current -= 1
+        queueMicrotask(pump)
+      }
+      void task.run(releaseAdmission).catch((error) => {
         setTransfers((current) => current.map((item) => item.id === id
           ? { ...item, state: 'failed', recoveryKind: null }
           : item))
         showNotice(commandErrorMessage(error, '无法准备这个传输任务。'))
-      }).finally(() => {
-        activeBatch.current -= 1
-        pump()
-      })
+      }).finally(releaseAdmission)
     }
   }, [setTransfers, showNotice])
 
@@ -249,6 +266,8 @@ export function useTransferManager(
       holdBatchAdmission(true)
       pendingBatch.current.clear()
       announcedCompletionsRef.current.clear()
+      setFolderSplitOffers((current) => current.length ? [] : current)
+      setReplyingToFolderSplit(false)
       setTransfers((current) => (current.length === 0 ? current : []))
       return () => {
         active = false
@@ -342,8 +361,15 @@ export function useTransferManager(
   }, [authState, holdBatchAdmission, setTransfers, showNotice])
 
   const startDownload = useCallback(
-    async (file: RemoteFile, mountId: string, targetDirectory: string, batchItem?: TransferItem) => {
-      const handle = await beginDownload(file, mountId, targetDirectory, undefined, batchItem?.id)
+    async (file: DownloadTarget, mountId: string, targetDirectory: string, batchItem?: TransferItem, onOffer?: () => void) => {
+      const transferId = batchItem?.id ?? crypto.randomUUID()
+      const generation = accountGeneration.current
+      let settled = false
+      const handle = await beginDownload(file, mountId, targetDirectory, undefined, transferId, (offer) => {
+        if (settled || generation !== accountGeneration.current) return
+        onOffer?.()
+        setFolderSplitOffers((current) => [...current, { ...offer, transferId, folderName: file.name }])
+      })
       const startedAt = Date.now()
 
       if (batchItem) {
@@ -353,11 +379,11 @@ export function useTransferManager(
       } else {
         setTransfers((current) => [{
           id: handle.transferId,
-          name: file.name,
+          name: file.splitRestore?.fileName ?? file.name,
           direction: 'download',
           state: 'running',
           bytesTransferred: 0,
-          totalBytes: file.size ?? null,
+          totalBytes: file.splitRestore?.totalBytes ?? file.size ?? null,
           localKind: handle.localKind,
           recoveryKind: handle.localKind === 'folder' ? null : 'byte_resume',
           sourceMountId: mountId,
@@ -386,16 +412,35 @@ export function useTransferManager(
           ...item,
           state: isCommandErrorCode(error, 'transfer_paused') ? 'paused'
             : isCommandErrorCode(error, 'cancelled') ? 'cancelled' : 'failed',
+          recoveryKind: splitDownloadCannotResume(error) ? null : item.recoveryKind,
           finishedAt: null,
         } : item))
         showNotice(commandErrorMessage(error, '下载失败，请稍后重试。'))
+      }).finally(() => {
+        settled = true
+        setFolderSplitOffers((current) => {
+          const next = current.filter((offer) => offer.transferId !== transferId)
+          return next.length === current.length ? current : next
+        })
       })
       return { completion }
     },
     [announceCompletion, setTransfers, showNotice],
   )
 
-  const startDownloads = useCallback(async (files: RemoteFile[], mountId: string, directory: string) => {
+  const replyFolderSplitOffer = useCallback(async (requestId: string, choice: FolderSplitChoice) => {
+    setReplyingToFolderSplit(true)
+    try {
+      await koofr.replyFolderSplitOffer(requestId, choice)
+      setFolderSplitOffers((current) => current.filter((offer) => offer.requestId !== requestId))
+    } catch (error) {
+      showNotice(commandErrorMessage(error, '无法提交分卷包下载选项，请重试。'))
+    } finally {
+      setReplyingToFolderSplit(false)
+    }
+  }, [showNotice])
+
+  const startDownloads = useCallback(async (files: DownloadTarget[], mountId: string, directory: string) => {
     if (admissionOnHold.current) return
     if (files.length < 2) {
       if (files[0]) await startDownload(files[0], mountId, directory)
@@ -405,15 +450,16 @@ export function useTransferManager(
     await koofr.validateDownloadDirectory(directory)
     if (generation !== accountGeneration.current) return
     enqueueBatch(files.map((file) => {
+      const folder = !file.splitRestore && isDirectory(file)
       const item: TransferItem = {
         id: crypto.randomUUID(),
-        name: file.name,
+        name: file.splitRestore?.fileName ?? file.name,
         direction: 'download',
         state: 'queued',
         bytesTransferred: 0,
-        totalBytes: isDirectory(file) ? null : file.size ?? null,
-        localKind: isDirectory(file) ? 'folder' : 'file',
-        recoveryKind: isDirectory(file) ? null : 'byte_resume',
+        totalBytes: folder ? null : file.splitRestore?.totalBytes ?? file.size ?? null,
+        localKind: folder ? 'folder' : 'file',
+        recoveryKind: folder ? null : 'byte_resume',
         sourceMountId: mountId,
         remotePath: file.path,
         localPath: directory,
@@ -421,15 +467,15 @@ export function useTransferManager(
         finishedAt: null,
         speedSamples: [],
       }
-      return { item, run: async () => {
-        const { completion } = await startDownload(file, mountId, directory, item)
+      return { item, run: async (releaseAdmission) => {
+        const { completion } = await startDownload(file, mountId, directory, item, releaseAdmission)
         return completion
       } }
     }))
   }, [enqueueBatch, startDownload])
 
   const handleDownload = useCallback(
-    async (file: RemoteFile | RemoteFile[], mountId: string) => {
+    async (file: DownloadTarget | DownloadTarget[], mountId: string) => {
       const files = Array.isArray(file) ? file : [file]
       if (files.length === 0 || !mountId) return
       try {
@@ -472,6 +518,12 @@ export function useTransferManager(
         }
         await startDownloads(files, mountId, downloadSettings.downloadDirectory)
       } catch (error) {
+        if (!isCommandErrorCode(error, 'conflict')
+          && !isCommandErrorCode(error, 'invalid_input')
+          && !isCommandErrorCode(error, 'local_io_error')) {
+          showNotice(commandErrorMessage(error, '无法准备下载，请重试。'))
+          return
+        }
         openDownloadDestination(
           files,
           mountId,
@@ -480,7 +532,7 @@ export function useTransferManager(
         )
       }
     },
-    [authState, openDownloadDestination, settings, startDownloads],
+    [authState, openDownloadDestination, settings, showNotice, startDownloads],
   )
 
   const browseDownloadDirectory = useCallback(async () => {
@@ -591,6 +643,7 @@ export function useTransferManager(
                   state: isCommandErrorCode(error, 'transfer_paused')
                     ? 'paused'
                     : 'failed',
+                  recoveryKind: splitDownloadCannotResume(error) ? null : item.recoveryKind,
                   finishedAt: null,
                 }
               : item,
@@ -934,6 +987,9 @@ export function useTransferManager(
     floatingCompletionVersion,
     setFloatingCompletionVersion,
     downloadBusy,
+    folderSplitOffer: folderSplitOffers[0],
+    replyingToFolderSplit,
+    replyFolderSplitOffer,
     setDownloadBusy,
     downloadError,
     setDownloadError,

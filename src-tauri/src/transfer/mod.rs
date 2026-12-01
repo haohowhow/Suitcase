@@ -8,6 +8,7 @@ mod manager;
 mod model;
 mod part;
 mod range;
+mod split_download;
 mod split_package;
 #[cfg(test)]
 #[path = "split_package_tests.rs"]
@@ -29,6 +30,14 @@ pub use model::{
     TransferResult, TransferState, UPLOAD_STALL_LIMIT, emit_progress, emit_progress_with_split,
     emit_terminal, normalize_interruption, should_retry_network, stall_watchdog,
     wait_for_network_retry,
+};
+pub(super) use split_download::read_manifest as read_split_manifest;
+pub(crate) use split_download::{
+    RestoreParts, listed_split_package, probe_split_manifest, split_parts_match,
+};
+pub use split_download::{SplitPackageIdentity, download_split_package};
+pub(crate) use split_package::{
+    MANIFEST_NAME, README_NAME, RESTORE_CMD_NAME, RESTORE_SH_NAME, SHA256SUMS_NAME, SplitManifest,
 };
 pub use split_upload::{
     SplitTransferRuntime, SplitUploadRequest, resume_split_upload, upload_split,
@@ -66,6 +75,13 @@ pub async fn resume_checkpoint(
             Ok(ResumeOutcome {
                 result,
                 completed_path: Some(completed_path),
+            })
+        }
+        checkpoint::TransferCheckpoint::SplitDownload(checkpoint) => {
+            let result = split_download::resume_split_package(app, checkpoint).await?;
+            Ok(ResumeOutcome {
+                result,
+                completed_path: None,
             })
         }
         checkpoint::TransferCheckpoint::VaultDownload(checkpoint) => {
@@ -125,6 +141,10 @@ pub async fn discard_checkpoint(
     }
     let partial_path = match checkpoint {
         checkpoint::TransferCheckpoint::Download(download) => Some(download.partial_path),
+        checkpoint::TransferCheckpoint::SplitDownload(download) => {
+            split_download::remove_partial(&download).await?;
+            None
+        }
         checkpoint::TransferCheckpoint::VaultDownload(download) => Some(download.partial_path),
         _ => None,
     };

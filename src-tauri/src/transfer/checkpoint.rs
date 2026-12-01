@@ -10,7 +10,9 @@ use tokio::sync::RwLock;
 use crate::{error::AppError, file_ops::local_path_key};
 
 use super::{
-    SplitProgress, TransferDirection, checkpoint_snapshot::snapshot, split_package::SplitPart,
+    SplitPackageIdentity, SplitProgress, TransferDirection, TransferManager,
+    checkpoint_snapshot::snapshot, split_download::remove_partial as remove_split_partial,
+    split_package::SplitPart,
 };
 
 const CHECKPOINT_VERSION: u8 = 2;
@@ -36,6 +38,22 @@ pub struct DownloadCheckpoint {
     pub expected_size: u64,
     pub remote_hash: String,
     pub remote_modified: i64,
+    #[serde(default = "default_true")]
+    pub resume_allowed: bool,
+    #[serde(default)]
+    pub retained_at: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitDownloadCheckpoint {
+    pub transfer_id: String,
+    pub owner_id: String,
+    pub mount_id: String,
+    pub package_path: String,
+    pub local_path: PathBuf,
+    pub partial_path: PathBuf,
+    pub package: SplitPackageIdentity,
     #[serde(default = "default_true")]
     pub resume_allowed: bool,
     #[serde(default)]
@@ -113,6 +131,7 @@ pub struct SplitUploadCheckpoint {
 #[serde(tag = "direction", content = "checkpoint", rename_all = "snake_case")]
 pub enum TransferCheckpoint {
     Download(DownloadCheckpoint),
+    SplitDownload(SplitDownloadCheckpoint),
     VaultDownload(VaultDownloadCheckpoint),
     VaultUpload(VaultUploadCheckpoint),
     SplitUpload(SplitUploadCheckpoint),
@@ -123,6 +142,7 @@ impl TransferCheckpoint {
     fn transfer_id(&self) -> &str {
         match self {
             Self::Download(checkpoint) => &checkpoint.transfer_id,
+            Self::SplitDownload(checkpoint) => &checkpoint.transfer_id,
             Self::VaultDownload(checkpoint) => &checkpoint.transfer_id,
             Self::VaultUpload(checkpoint) => &checkpoint.transfer_id,
             Self::SplitUpload(checkpoint) => &checkpoint.transfer_id,
@@ -133,6 +153,7 @@ impl TransferCheckpoint {
     pub fn owner_id(&self) -> &str {
         match self {
             Self::Download(checkpoint) => &checkpoint.owner_id,
+            Self::SplitDownload(checkpoint) => &checkpoint.owner_id,
             Self::VaultDownload(checkpoint) => &checkpoint.owner_id,
             Self::VaultUpload(checkpoint) => &checkpoint.owner_id,
             Self::SplitUpload(checkpoint) => &checkpoint.owner_id,
@@ -140,9 +161,10 @@ impl TransferCheckpoint {
         }
     }
 
-    fn resume_allowed(&self) -> bool {
+    pub(super) fn resume_allowed(&self) -> bool {
         match self {
             Self::Download(checkpoint) => checkpoint.resume_allowed,
+            Self::SplitDownload(checkpoint) => checkpoint.resume_allowed,
             Self::VaultDownload(checkpoint) => checkpoint.resume_allowed,
             _ => true,
         }
@@ -153,6 +175,7 @@ impl TransferCheckpoint {
     fn retained_at(&self) -> u64 {
         match self {
             Self::Download(checkpoint) => checkpoint.retained_at,
+            Self::SplitDownload(checkpoint) => checkpoint.retained_at,
             Self::VaultDownload(checkpoint) => checkpoint.retained_at,
             Self::VaultUpload(checkpoint) => checkpoint.retained_at,
             Self::SplitUpload(checkpoint) => checkpoint.retained_at,
@@ -163,6 +186,7 @@ impl TransferCheckpoint {
     fn set_retained_at(&mut self, retained_at: u64) {
         match self {
             Self::Download(checkpoint) => checkpoint.retained_at = retained_at,
+            Self::SplitDownload(checkpoint) => checkpoint.retained_at = retained_at,
             Self::VaultDownload(checkpoint) => checkpoint.retained_at = retained_at,
             Self::VaultUpload(checkpoint) => checkpoint.retained_at = retained_at,
             Self::SplitUpload(checkpoint) => checkpoint.retained_at = retained_at,
@@ -188,6 +212,9 @@ impl TransferCheckpoint {
     fn download_target(&self) -> Option<&Path> {
         match self {
             Self::Download(checkpoint) => Some(&checkpoint.local_path),
+            Self::SplitDownload(checkpoint) if checkpoint.resume_allowed => {
+                Some(&checkpoint.local_path)
+            }
             Self::VaultDownload(checkpoint) => Some(&checkpoint.local_path),
             _ => None,
         }
@@ -196,6 +223,9 @@ impl TransferCheckpoint {
     fn retention(&self) -> Option<(u64, PathBuf)> {
         match self {
             Self::Download(checkpoint) if checkpoint.retained_at > 0 => {
+                Some((checkpoint.retained_at, checkpoint.partial_path.clone()))
+            }
+            Self::SplitDownload(checkpoint) if checkpoint.retained_at > 0 => {
                 Some((checkpoint.retained_at, checkpoint.partial_path.clone()))
             }
             Self::VaultDownload(checkpoint) if checkpoint.retained_at > 0 => {
@@ -393,6 +423,9 @@ impl TransferCheckpointStore {
                 TransferCheckpoint::Download(checkpoint) => {
                     checkpoint.resume_allowed = resume_allowed;
                 }
+                TransferCheckpoint::SplitDownload(checkpoint) => {
+                    checkpoint.resume_allowed = resume_allowed;
+                }
                 TransferCheckpoint::VaultDownload(checkpoint) => {
                     checkpoint.resume_allowed = resume_allowed;
                 }
@@ -404,7 +437,11 @@ impl TransferCheckpointStore {
         self.persist().await
     }
 
-    pub async fn cleanup_expired(&self, keep_days: u32) -> Result<usize, AppError> {
+    pub async fn cleanup_expired(
+        &self,
+        keep_days: u32,
+        manager: &TransferManager,
+    ) -> Result<usize, AppError> {
         let cutoff = now_millis().saturating_sub(u64::from(keep_days) * 86_400_000);
         let candidates = self
             .state
@@ -416,17 +453,27 @@ impl TransferCheckpointStore {
                 checkpoint
                     .retention()
                     .filter(|(retained_at, _)| *retained_at <= cutoff)
-                    .map(|(_, path)| {
-                        (
-                            checkpoint.transfer_id().to_owned(),
-                            checkpoint.clone(),
-                            path,
-                        )
-                    })
+                    .map(|_| checkpoint.transfer_id().to_owned())
             })
             .collect::<Vec<_>>();
         let mut removed = 0;
-        for (transfer_id, checkpoint, partial_path) in candidates {
+        for transfer_id in candidates {
+            let Ok(_registration) = manager.register_scoped(&transfer_id) else {
+                continue;
+            };
+            let Ok(checkpoint) = self.get(&transfer_id).await else {
+                continue;
+            };
+            let Some((_, partial_path)) = checkpoint.retention().filter(|(at, _)| *at <= cutoff)
+            else {
+                continue;
+            };
+            if let TransferCheckpoint::SplitDownload(split) = &checkpoint {
+                if remove_split_partial(split).await.is_ok() && self.remove(&transfer_id).await? {
+                    removed += 1;
+                }
+                continue;
+            }
             // Re-run the checkpoint snapshot validation before touching its exact path.
             if snapshot(checkpoint).await.is_err() {
                 continue;

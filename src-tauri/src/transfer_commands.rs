@@ -103,6 +103,7 @@ pub async fn discard_resumable_transfer(
     let owner_id = transfer::current_owner(&state.api)
         .await
         .map_err(CommandError::from)?;
+    let _registration = state.transfers.register_scoped(&transfer_id)?;
     let removed =
         transfer::discard_checkpoint(&state.transfer_checkpoints, &transfer_id, &owner_id)
             .await

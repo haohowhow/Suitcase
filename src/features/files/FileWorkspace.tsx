@@ -1,4 +1,5 @@
 import {
+  ArchiveRestore,
   ArrowDown,
   ArrowDownToLine,
   ArrowLeft,
@@ -34,12 +35,14 @@ import {
   isRefreshShortcut,
 } from '../../shortcuts'
 import type { KoofrMount, RemoteFile } from '../../types/backend'
-import type { UploadMode } from '../../types/files'
+import type { DownloadTarget, UploadMode } from '../../types/files'
 import { UploadModeMenu } from './UploadModeMenu'
 import { FileContextMenu, type FileMenuAction } from './FileContextMenu'
 import { useFileDragSelection } from './useFileDragSelection'
+import { splitPackageNameHint, useSplitPackages } from './useSplitPackages'
 import {
   fileKind,
+  fileKindByName,
   formatBytes,
   formatModified,
   isDirectory,
@@ -62,7 +65,7 @@ interface FileWorkspaceProps {
   onRefresh: () => void
   onCreateFolder: () => void
   onUpload: (mode: UploadMode) => void
-  onDownload: (file: RemoteFile | RemoteFile[]) => void
+  onDownload: (file: DownloadTarget | DownloadTarget[]) => void
   onPreview: (file: RemoteFile) => void
   onShare: (file: RemoteFile) => void
   onRename: (file: RemoteFile) => void
@@ -82,6 +85,7 @@ interface FileWorkspaceProps {
 }
 
 const EMPTY_SELECTION = new Set<string>()
+const RESTORE_SPLIT_LABEL = '下载并还原为原文件'
 
 function directoryHeading(path: string, activeMount?: KoofrMount) {
   if (path === '/') return activeMount?.name || '我的文件'
@@ -145,6 +149,7 @@ export const FileWorkspace = memo(function FileWorkspace({
   const currentMenu = contextMenu?.scope === scope ? contextMenu : null
   const currentAddress = address?.scope === scope ? address : null
   const listRef = useRef<HTMLElement>(null)
+  const { packages: splitPackages, hints: splitNameHints, isChecking: isCheckingSplitPackage } = useSplitPackages(activeMountId, files, !loading && !error, listRef)
   const closeContextMenu = useCallback(() => setContextMenu(null), [])
   const clearSelection = useCallback(() => setSelection({ scope, ids: EMPTY_SELECTION, anchor: null }), [scope])
 
@@ -215,6 +220,7 @@ export const FileWorkspace = memo(function FileWorkspace({
 
   const focusPath = selection.scope === scope ? selection.focus ?? selection.anchor ?? null : null
   const singleSelection = selectedFiles.length === 1 ? selectedFiles[0] : null
+  const selectedSplitPackage = singleSelection ? splitPackages.get(singleSelection.path) : undefined
   const previewableSelection = singleSelection && isPreviewableFile(singleSelection) ? singleSelection : null
   const canModify = Boolean(activeMountId) && !loading && !error
   const dragSelection = useFileDragSelection(scope, visibleFiles, selectedIds, canModify && !currentMenu, (ids) => {
@@ -360,6 +366,14 @@ export const FileWorkspace = memo(function FileWorkspace({
       actions.push({ label: '预览', icon: <Eye size={15} />, run: () => onPreview(single), shortcut: '空格', shortcutTranslatable: true })
     }
     if (targets.length) {
+      const splitRestore = single && splitPackages.get(single.path)
+      if (single && splitRestore) {
+        actions.push({
+          label: RESTORE_SPLIT_LABEL,
+          icon: <ArchiveRestore size={15} />,
+          run: () => onDownload({ ...single, splitRestore }),
+        })
+      }
       actions.push({ label: '下载', icon: <ArrowDownToLine size={15} />, run: () => downloadSelection(targets), shortcut: 'Ctrl+D' })
       if (single) {
         actions.push(
@@ -489,6 +503,12 @@ export const FileWorkspace = memo(function FileWorkspace({
             </button>
             <i aria-hidden="true" />
             <div className="selection-toolbar__actions">
+              {singleSelection && selectedSplitPackage ? (
+                <button type="button" title={RESTORE_SPLIT_LABEL}
+                  onClick={() => onDownload({ ...singleSelection, splitRestore: selectedSplitPackage })}>
+                  <ArchiveRestore size={15} strokeWidth={1.8} />{RESTORE_SPLIT_LABEL}
+                </button>
+              ) : null}
               <button type="button" title="下载 (Ctrl+D)" onClick={() => downloadSelection(selectedFiles)}>
                 <ArrowDownToLine size={15} strokeWidth={1.8} />下载
               </button>
@@ -602,7 +622,11 @@ export const FileWorkspace = memo(function FileWorkspace({
         ) : null}
 
         {visibleFiles.map((file) => {
-          const kind = fileKind(file)
+          const splitRestore = splitPackages.get(file.path)
+          const originalName = splitRestore?.fileName
+            ?? splitNameHints.get(file.path)
+            ?? (isCheckingSplitPackage(file.path) && isDirectory(file) ? splitPackageNameHint(file.name) : undefined)
+          const kind = originalName ? fileKindByName(originalName) : fileKind(file)
           const selected = displayedSelection.has(file.path)
           const directory = isDirectory(file)
           const previewable = isPreviewableFile(file)
@@ -644,7 +668,17 @@ export const FileWorkspace = memo(function FileWorkspace({
               </button>
               <span role="gridcell">{formatModified(file.modified)}</span>
               <span className="file-cell--size" role="gridcell">{directory ? '-' : formatBytes(file.size)}</span>
-              {previewable ? (
+              {splitRestore ? (
+                <div className="row-actions" role="gridcell">
+                  <button className="row-action" type="button" aria-label={RESTORE_SPLIT_LABEL} title={RESTORE_SPLIT_LABEL}
+                    onClick={() => onDownload({ ...file, splitRestore })}>
+                    <ArchiveRestore size={15} strokeWidth={1.8} />
+                  </button>
+                  <button className="row-action" type="button" aria-label={`打开 ${file.name}`} onClick={() => onNavigate(file.path)}>
+                    <ChevronRight size={16} strokeWidth={1.8} />
+                  </button>
+                </div>
+              ) : previewable ? (
                 <div className="row-actions" role="gridcell">
                   <button className="row-action" type="button" aria-label={`预览 ${file.name}`} onClick={() => onPreview(file)}>
                     <Eye size={15} strokeWidth={1.8} />

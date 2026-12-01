@@ -1,6 +1,8 @@
 import type {
   IntegrityStatus,
   RecoveryKind,
+  RemoteFile,
+  SplitPackageInfo,
   SplitProgress,
   TransferDirection,
   TransferState,
@@ -26,6 +28,8 @@ export type FileKind =
   | 'file'
 
 export type UploadMode = 'compatible' | 'folder' | 'split'
+
+export type DownloadTarget = RemoteFile & { readonly splitRestore?: SplitPackageInfo }
 
 export interface SplitUploadSettings {
   readonly packageName: string

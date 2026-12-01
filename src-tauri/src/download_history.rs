@@ -221,6 +221,12 @@ impl DownloadHistoryStore {
         }
     }
 
+    pub fn disable_recovery(&self, transfer_id: &str) {
+        if let Some(item) = self.state().items.get_mut(transfer_id) {
+            item.recovery_kind = None;
+        }
+    }
+
     /// Records where a download was actually published. The name can differ from
     /// the planned one when another file took it while the transfer was running.
     pub fn set_local_path(&self, transfer_id: &str, local_path: &Path) -> Result<(), AppError> {
@@ -273,13 +279,15 @@ impl DownloadHistoryStore {
         for item in state.items.values_mut().filter(|item| {
             item.owner_id == owner_id
                 && !is_active(&item.transfer_id)
-                && matches!(
+                && (matches!(
                     item.state,
                     TransferState::Queued
                         | TransferState::Running
                         | TransferState::Retrying
                         | TransferState::Paused
-                )
+                ) || item.state == TransferState::Failed
+                    && item.recovery_kind.is_some()
+                    && !resumable.contains_key(&item.transfer_id))
         }) {
             // A paused entry without a checkpoint (a folder download, or one whose
             // checkpoint is gone) can never be resumed. Leaving it paused would keep
@@ -510,6 +518,18 @@ mod tests {
                 .expect("start history");
         }
         let resumable = BTreeMap::from([(resumable_id.clone(), RecoveryKind::ByteResume)]);
+        store.record_progress(&failed_id, TransferState::Failed, 10, Some(20));
+        let failed_before_reconcile = store
+            .list("owner-a")
+            .unwrap()
+            .into_iter()
+            .find(|item| item.transfer_id == failed_id)
+            .unwrap();
+        assert_eq!(failed_before_reconcile.state, TransferState::Failed);
+        assert_eq!(
+            failed_before_reconcile.recovery_kind,
+            Some(RecoveryKind::ByteResume)
+        );
 
         store
             .reconcile_interrupted("owner-a", &resumable, |_| false)

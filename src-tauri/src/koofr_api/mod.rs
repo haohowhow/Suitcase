@@ -660,6 +660,24 @@ impl KoofrApi {
         path: &RemotePath,
         offset: u64,
     ) -> Result<Response, AppError> {
+        self.request_download(mount_id, path, offset, true).await
+    }
+
+    pub(crate) async fn probe_download_response(
+        &self,
+        mount_id: &MountId,
+        path: &RemotePath,
+    ) -> Result<Response, AppError> {
+        self.request_download(mount_id, path, 0, false).await
+    }
+
+    async fn request_download(
+        &self,
+        mount_id: &MountId,
+        path: &RemotePath,
+        offset: u64,
+        trace: bool,
+    ) -> Result<Response, AppError> {
         let mut url = self.content_mount_endpoint(mount_id, &["files", "get"])?;
         url.query_pairs_mut().append_pair("path", path.as_str());
         let mut request = self.content_request(Method::GET, url).await?;
@@ -673,13 +691,16 @@ impl KoofrApi {
         } else {
             "download"
         };
-        let response = self
-            .trace_response(operation, async {
-                Ok(tokio::time::timeout(BODY_STALL_TIMEOUT, request.send())
-                    .await
-                    .map_err(|_| AppError::NetworkStalled)??)
-            })
-            .await?;
+        let send = async {
+            Ok(tokio::time::timeout(BODY_STALL_TIMEOUT, request.send())
+                .await
+                .map_err(|_| AppError::NetworkStalled)??)
+        };
+        let response = if trace {
+            self.trace_response(operation, send).await?
+        } else {
+            send.await?
+        };
         Self::expect_status(response, &[StatusCode::OK, StatusCode::PARTIAL_CONTENT])
     }
 

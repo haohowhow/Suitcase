@@ -112,7 +112,9 @@ function PostProcessingProgress({ item }: { readonly item: TransferItem }) {
   const progress = item.splitProgress?.postProcessing
   if (!progress || item.state !== 'running') return null
   const hashing = progress.stage === 'hashing'
-  const label = hashing ? '正在计算整文件校验值' : '正在核对和上传辅助文件'
+  const label = hashing
+    ? item.direction === 'download' ? '正在校验还原文件的 SHA-256' : '正在计算整文件校验值'
+    : '正在核对和上传辅助文件'
   const percent = Math.floor(100 * (hashing
     ? progress.bytesHashed / progress.totalBytes
     : progress.completedFiles / progress.totalFiles))
