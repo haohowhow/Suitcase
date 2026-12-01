@@ -81,6 +81,7 @@ Suitcase is an unaffiliated, Windows-first alternative client built around a nat
   - Optional always-on-top transfer window aggregates concurrent upload/download progress and collapses to a single-icon square while paused or idle. Auto-collapse, click-to-pause/resume, and double-click-to-open can each be disabled. The surface remains draggable with the left button, and the native context menu can open the app, close the floating window, or quit. It receives redacted summary state only.
   - **Single-file download**: HTTP Range plus an on-disk checkpoint for byte-level resume.
   - **Split upload**: splits a large file into user-sized `part-*.bin` chunks inside a user-named remote folder and resumes from the last confirmed complete chunk. The folder appears as an ordinary folder and can be reassembled with `copy /b` on Windows or `cat` on POSIX.
+  - **Split download and restore**: choose **Download and restore original file** on a recognized package in the file list. Each part supports byte-level resume, and Suitcase checks the SHA-256 of all parts and the original file before saving a single file under its original name. Existing files are preserved.
   - **Recursive folder download**: staged in a temporary directory and cleaned up on failure or cancellation.
 
 - **Local folder sync (Windows 10/11)**

@@ -23,6 +23,9 @@ import type {
   LocalFileSelection,
   LoginBootstrap,
   RemoteFile,
+  SplitPackageProbeUpdate,
+  FolderSplitChoice,
+  FolderSplitOffer,
   ResumableTransfer,
   TransferProgress,
   TransferResult,
@@ -98,6 +101,9 @@ const englishErrorMessages: Partial<Record<CommandError['code'], string>> = {
   not_authenticated: 'Connect a Koofr account first.',
   account_identity_unavailable: 'The current Koofr account could not be verified.',
   invalid_input: 'The request contains an invalid path, name, or identifier.',
+  split_package_changed: 'The split package manifest changed. Refresh the file list to start a new restore.',
+  split_file_integrity_error: 'The parts passed verification, but their combined SHA-256 does not match the manifest.',
+  folder_split_choice_timeout: 'The split package choice timed out. Start the folder download again.',
   conflict: 'The target already exists or the operation is already active.',
   not_found: 'The requested file, folder, or mount was not found.',
   forbidden: 'This account is not allowed to perform the operation.',
@@ -540,6 +546,43 @@ export const koofr = {
     })
   },
 
+  async scanSplitPackages(
+    mountId: string,
+    candidates: Pick<RemoteFile, 'path' | 'modified'>[],
+    signal: AbortSignal,
+    onUpdate: (update: SplitPackageProbeUpdate) => void,
+  ) {
+    const scanId = await invoke<string>('begin_split_package_scan')
+    const cancel = () => { void invoke('cancel_split_package_scan', { scanId }).catch(() => {}) }
+    if (signal.aborted) {
+      cancel()
+      return
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      await invoke('scan_split_packages', { scanId, mountId, candidates, updates: new Channel(onUpdate) })
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      if (!signal.aborted) cancel()
+    }
+  },
+
+  prepareSplitDownload(
+    mountId: string,
+    packagePath: string,
+    manifestSha256: string,
+    downloadDirectory: string,
+    conflictStrategy?: DownloadConflictStrategy,
+  ) {
+    return invoke<LocalFileSelection>('prepare_split_download', {
+      mountId,
+      packagePath,
+      manifestSha256,
+      downloadDirectory,
+      conflictStrategy,
+    })
+  },
+
   createFolder(mountId: string, parentPath: string, name: string) {
     return invoke<void>('create_folder', { mountId, parentPath, name })
   },
@@ -718,7 +761,13 @@ export const koofr = {
     }
   },
 
-  downloadFolder(mountId: string, remotePath: string, localPathGrant: string, transferId: string = crypto.randomUUID()) {
+  downloadFolder(
+    mountId: string,
+    remotePath: string,
+    localPathGrant: string,
+    transferId: string,
+    onSplitOffer: (offer: FolderSplitOffer) => void,
+  ) {
     return {
       transferId,
       result: invoke<TransferResult>('download_folder', {
@@ -726,7 +775,19 @@ export const koofr = {
         mountId,
         remotePath,
         localPathGrant,
+        splitOffer: new Channel(onSplitOffer),
       }),
+    }
+  },
+
+  replyFolderSplitOffer(requestId: string, choice: FolderSplitChoice) {
+    return invoke<boolean>('reply_folder_split_offer', { requestId, choice })
+  },
+
+  downloadSplitPackage(localPathGrant: string, transferId: string = crypto.randomUUID()) {
+    return {
+      transferId,
+      result: invoke<TransferResult>('download_split_package', { transferId, localPathGrant }),
     }
   },
 

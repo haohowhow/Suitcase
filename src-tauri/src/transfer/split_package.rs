@@ -88,7 +88,11 @@ impl SplitManifest {
                 .map_err(|_| AppError::InvalidInput("split part index"))?;
             let remaining = self.total_bytes.saturating_sub(covered);
             let expected_size = remaining.min(self.part_bytes);
-            if part.index != index || part.size != expected_size || !is_sha256(&part.sha256) {
+            if part.index != index
+                || expected_size == 0
+                || part.size != expected_size
+                || !is_sha256(&part.sha256)
+            {
                 return Err(AppError::InvalidInput("split part"));
             }
             covered = covered

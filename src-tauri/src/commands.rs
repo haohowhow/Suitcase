@@ -128,6 +128,7 @@ pub async fn connect_koofr(
     remember_password: bool,
 ) -> CommandResult<SessionInfo> {
     let _file_tools = state.file_tools.account_change();
+    state.split_package_probes.cancel(None);
     // Switching accounts pauses rather than cancels: the previous account's
     // resumable transfers keep their checkpoints and show up again on its next login.
     state.transfers.pause_all();
@@ -275,6 +276,7 @@ pub async fn restore_saved_login(
 #[tauri::command]
 pub async fn disconnect_koofr(state: State<'_, AppState>) -> CommandResult<()> {
     let _file_tools = state.file_tools.account_change();
+    state.split_package_probes.cancel(None);
     // Signing out (also the idle timeout) pauses transfers so they can be resumed
     // after the next sign-in, and lets them save their state before the session ends.
     state.transfers.pause_all();
@@ -420,25 +422,32 @@ pub async fn prepare_download_location(
 ) -> CommandResult<LocalFileSelection> {
     let name = RemoteName::parse(suggested_name).map_err(CommandError::from)?;
     let parent = PathBuf::from(download_directory);
+    let target = download_target(&state, &name, parent, conflict_strategy).await?;
+    state
+        .local_access
+        .grant_download(target.as_path().to_path_buf())
+        .map_err(Into::into)
+}
+
+pub(crate) async fn download_target(
+    state: &AppState,
+    name: &RemoteName,
+    parent: PathBuf,
+    conflict_strategy: Option<DownloadConflictStrategy>,
+) -> Result<LocalDownloadPath, AppError> {
     let strategy =
         conflict_strategy.unwrap_or(state.settings.download_behavior().await.conflict_strategy);
     // Names that running or paused downloads, or grants not used yet, will publish
     // count as taken: two downloads of the same file must not share a target.
     let mut reserved = state.transfer_checkpoints.reserved_download_targets().await;
     reserved.extend(state.local_access.pending_download_targets());
-    let preferred = parent.join(safe_suggested_file_name(&name));
+    let preferred = parent.join(safe_suggested_file_name(name));
     let exists = reserved.contains(&local_path_key(&preferred))
         || tokio::fs::try_exists(&preferred).await.unwrap_or(false);
     if exists && strategy != DownloadConflictStrategy::Rename {
-        return Err(CommandError::from(AppError::Conflict));
+        return Err(AppError::Conflict);
     }
-    let target = LocalDownloadPath::from_parent_avoiding(parent, &name, &reserved)
-        .await
-        .map_err(CommandError::from)?;
-    state
-        .local_access
-        .grant_download(target.as_path().to_path_buf())
-        .map_err(Into::into)
+    LocalDownloadPath::from_parent_avoiding(parent, name, &reserved).await
 }
 
 #[tauri::command]
@@ -1557,7 +1566,7 @@ pub async fn update_download_behavior_settings(
         .map_err(CommandError::from)?;
     state
         .transfer_checkpoints
-        .cleanup_expired(keep_failed_part_days)
+        .cleanup_expired(keep_failed_part_days, &state.transfers)
         .await
         .map_err(CommandError::from)?;
     Ok(settings_snapshot(&state).await)

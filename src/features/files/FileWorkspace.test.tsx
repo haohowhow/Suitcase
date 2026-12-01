@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import * as koofrService from '../../services/koofr'
 import type { RemoteFile } from '../../types/backend'
 import { FileWorkspace } from './FileWorkspace'
 
@@ -45,6 +46,122 @@ describe('FileWorkspace', () => {
     mounts: [], activeMountId: 'mount-1', path: '/', files: selectableFiles,
     lastSyncedAt: null, loading: false, error: '', ...defaultCallbacks,
   }
+
+  it('renders the original type immediately for the default package name and cancels on navigation', () => {
+    const name = 'Video.mp4.parts'
+    const folder = { ...selectableFiles[0], name, path: `/${name}`, entryType: 'dir' }
+    let scanSignal: AbortSignal | undefined
+    const runtime = vi.spyOn(koofrService, 'isTauriRuntime').mockReturnValue(true)
+    const scan = vi.spyOn(koofrService.koofr, 'scanSplitPackages').mockImplementation((_mount, _items, signal) => {
+      scanSignal = signal
+      return new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+    })
+    try {
+      const view = render(<FileWorkspace {...workspaceProps} files={[folder]} />)
+      expect(screen.getByRole('button', { name }).querySelector('[data-file-kind="video"]')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: '下载并还原为原文件' })).toBeNull()
+      view.rerender(<FileWorkspace {...workspaceProps} files={[]} path="/Other" />)
+      expect(scanSignal?.aborted).toBe(true)
+    } finally {
+      scan.mockRestore()
+      runtime.mockRestore()
+    }
+  })
+
+  it('clears provisional icons when the package scan fails', async () => {
+    const name = 'Video.mp4.parts'
+    const folder = { ...selectableFiles[0], name, path: `/${name}`, entryType: 'dir' }
+    const runtime = vi.spyOn(koofrService, 'isTauriRuntime').mockReturnValue(true)
+    const scan = vi.spyOn(koofrService.koofr, 'scanSplitPackages').mockRejectedValue({ code: 'not_authenticated' })
+    try {
+      render(<FileWorkspace {...workspaceProps} files={[folder]} />)
+      const row = screen.getByRole('button', { name })
+      expect(row.querySelector('[data-file-kind="video"]')).toBeTruthy()
+      await waitFor(() => expect(row.querySelector('[data-file-kind="folder"]')).toBeTruthy())
+      expect(screen.queryByRole('button', { name: '下载并还原为原文件' })).toBeNull()
+    } finally {
+      scan.mockRestore()
+      runtime.mockRestore()
+    }
+  })
+
+  it('only probes directory rows that reach the viewport', () => {
+    const folders: RemoteFile[] = ['/A', '/B', '/C'].map((path) => ({
+      ...selectableFiles[0], name: path.slice(1), path, entryType: 'dir',
+    }))
+    let notify: IntersectionObserverCallback | undefined
+    const observer = { observe: vi.fn(), disconnect: vi.fn() }
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: IntersectionObserverCallback) { notify = callback }
+      observe = observer.observe
+      disconnect = observer.disconnect
+    })
+    const runtime = vi.spyOn(koofrService, 'isTauriRuntime').mockReturnValue(true)
+    const scan = vi.spyOn(koofrService.koofr, 'scanSplitPackages').mockImplementation(() => new Promise(() => {}))
+    try {
+      render(<FileWorkspace {...workspaceProps} files={folders} />)
+      expect(observer.observe).toHaveBeenCalledTimes(3)
+      expect(scan).not.toHaveBeenCalled()
+      const row = screen.getByRole('button', { name: 'B' }).closest('[data-selection-path]')!
+      act(() => notify?.([{ target: row, isIntersecting: true } as IntersectionObserverEntry], observer as unknown as IntersectionObserver))
+      expect(scan).toHaveBeenCalledOnce()
+      expect(scan.mock.calls[0][1]).toEqual([{ path: '/B', modified: 0 }])
+    } finally {
+      scan.mockRestore()
+      runtime.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('shows restore alongside normal folder download only for recognized split packages', async () => {
+    const user = userEvent.setup()
+    const folder: RemoteFile = { ...selectableFiles[0], name: 'Renamed package', path: '/Renamed package', entryType: 'dir' }
+    const ordinary = { ...folder, name: 'Ordinary folder', path: '/Ordinary folder' }
+    const splitRestore = { fileName: '原文件.pdf', totalBytes: 8, manifestSha256: 'a'.repeat(64) }
+    let confirmParts: (() => void) | undefined
+    const runtime = vi.spyOn(koofrService, 'isTauriRuntime').mockReturnValue(true)
+    const inspect = vi.spyOn(koofrService.koofr, 'scanSplitPackages')
+      .mockImplementation((_mount, _candidates, _signal, onUpdate) => {
+        onUpdate({ kind: 'hint', path: folder.path, name: splitRestore.fileName })
+        return new Promise<void>((resolve) => {
+          confirmParts = () => {
+            onUpdate({ kind: 'confirmed', path: folder.path, package: splitRestore })
+            resolve()
+          }
+        })
+      })
+    const onDownload = vi.fn()
+    try {
+      const view = render(<FileWorkspace {...workspaceProps} files={[folder, ordinary]} onDownload={onDownload} />)
+      const packageName = screen.getByRole('button', { name: folder.name })
+      await waitFor(() => expect(packageName.querySelector('[data-file-kind="pdf"]')).toBeTruthy())
+      expect(screen.queryByRole('button', { name: '下载并还原为原文件' })).toBeNull()
+      await act(async () => { confirmParts?.() })
+      const restore = await screen.findByRole('button', { name: '下载并还原为原文件' })
+      expect(screen.getByRole('button', { name: ordinary.name }).querySelector('[data-file-kind="folder"]')).toBeTruthy()
+      await user.click(restore)
+      expect(onDownload).toHaveBeenLastCalledWith({ ...folder, splitRestore })
+
+      await user.click(packageName)
+      const toolbar = screen.getByRole('group', { name: '所选文件操作' })
+      await user.click(within(toolbar).getByRole('button', { name: '下载并还原为原文件' }))
+      expect(onDownload).toHaveBeenLastCalledWith({ ...folder, splitRestore })
+
+      fireEvent.contextMenu(screen.getByRole('button', { name: folder.name }))
+      await user.click(screen.getByRole('menuitem', { name: '下载并还原为原文件' }))
+      expect(onDownload).toHaveBeenLastCalledWith({ ...folder, splitRestore })
+
+      fireEvent.contextMenu(screen.getByRole('button', { name: folder.name }))
+      await user.click(screen.getByRole('menuitem', { name: '下载' }))
+      expect(onDownload).toHaveBeenLastCalledWith(folder)
+
+      view.rerender(<FileWorkspace {...workspaceProps} path="/Other" files={[]} onDownload={onDownload} />)
+      expect(screen.queryByRole('button', { name: '下载并还原为原文件' })).toBeNull()
+    } finally {
+      inspect.mockRestore()
+      runtime.mockRestore()
+    }
+  })
 
   it('previews a drag selection and keeps it when the follow-up click reaches the list', async () => {
     const user = userEvent.setup()

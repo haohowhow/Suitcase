@@ -14,6 +14,7 @@ import { MoveDestinationDialog } from './features/files/MoveDestinationDialog'
 import { useKoofrCollections, type CollectionView } from './features/files/useKoofrCollections'
 import { useKoofrWorkspace } from './features/files/useKoofrWorkspace'
 import { DownloadDestinationDialog } from './features/transfers/DownloadDestinationDialog'
+import { FolderSplitDownloadDialog } from './features/transfers/FolderSplitDownloadDialog'
 import { SplitUploadDialog } from './features/transfers/SplitUploadDialog'
 import { TransferPanel } from './features/transfers/TransferPanel'
 import { shouldPromptForFloatingWindow } from './features/transfers/floatingTransfer'
@@ -45,7 +46,7 @@ import type {
   FilePreviewInfo,
   VaultEntry,
 } from './types/backend'
-import type { SplitUploadSettings, UploadMode } from './types/files'
+import type { DownloadTarget, SplitUploadSettings, UploadMode } from './types/files'
 
 const FilePreviewModal = lazy(() =>
   import('./features/files/FilePreviewModal').then((m) => ({ default: m.FilePreviewModal })),
@@ -80,7 +81,7 @@ const SHARE_TABS: readonly WorkspaceTabItem<ShareTab>[] = [
 ]
 
 interface PendingDownload {
-  readonly files: RemoteFile[]
+  readonly files: DownloadTarget[]
   readonly mountId: string
   readonly directory: string
 }
@@ -227,7 +228,7 @@ function App() {
   })
 
   const openDownloadDestination = useCallback((
-    files: RemoteFile[],
+    files: DownloadTarget[],
     mountId: string,
     directory: string,
     error = '',
@@ -243,6 +244,9 @@ function App() {
     transferVisible,
     setTransferVisible,
     downloadBusy,
+    folderSplitOffer,
+    replyingToFolderSplit,
+    replyFolderSplitOffer,
     setDownloadBusy,
     downloadError,
     setDownloadError,
@@ -985,7 +989,7 @@ function App() {
     [handleUpload],
   )
   const handleWorkspaceDownload = useCallback(
-    (file: RemoteFile | RemoteFile[]) => void handleDownload(file, workspace.activeMountId),
+    (file: DownloadTarget | DownloadTarget[]) => void handleDownload(file, workspace.activeMountId),
     [handleDownload, workspace.activeMountId],
   )
   const handleWorkspacePreview = useCallback(
@@ -1220,7 +1224,7 @@ function App() {
 
       {authState === 'signedIn' && modalKind === 'download' && pendingDownload ? (
         <DownloadDestinationDialog
-          fileName={pendingDownload.files[0].name}
+          fileName={pendingDownload.files[0].splitRestore?.fileName ?? pendingDownload.files[0].name}
           itemCount={pendingDownload.files.length}
           conflictStrategy={settings?.downloadConflictStrategy}
           initialDirectory={pendingDownload.directory}
@@ -1234,6 +1238,15 @@ function App() {
             setDownloadError('')
           }}
           onConfirm={(directory, askEveryTime) => void confirmDownload(directory, askEveryTime)}
+        />
+      ) : null}
+
+      {authState === 'signedIn' && !modalKind && folderSplitOffer ? (
+        <FolderSplitDownloadDialog
+          key={folderSplitOffer.requestId}
+          offer={folderSplitOffer}
+          busy={replyingToFolderSplit}
+          onReply={(requestId, choice) => void replyFolderSplitOffer(requestId, choice)}
         />
       ) : null}
 

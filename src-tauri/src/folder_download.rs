@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -7,8 +7,8 @@ use std::{
     },
 };
 
-use tauri::{AppHandle, Manager};
-use tokio::io::AsyncWriteExt;
+use tauri::{AppHandle, Manager, ipc::Channel};
+use tokio::{io::AsyncWriteExt, sync::Semaphore};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -16,11 +16,16 @@ use crate::{
     file_ops::{MountId, RemoteName, RemotePath, safe_suggested_file_name},
     koofr_api::KoofrApi,
     transfer::{
-        NetworkRetryPolicy, NetworkRetryRequest, TransferDirection, TransferManager,
+        NetworkRetryPolicy, NetworkRetryRequest, RestoreParts, TransferDirection, TransferManager,
         TransferResult, TransferState, emit_progress, emit_terminal, should_retry_network,
         wait_for_network_retry,
     },
 };
+
+mod manifest;
+mod split_choice;
+use manifest::{FolderManifest, FolderSource, scan_folder};
+pub use split_choice::{FolderSplitChoice, FolderSplitChoices, FolderSplitOffer};
 
 #[cfg(test)]
 mod test_support;
@@ -90,6 +95,7 @@ pub struct FolderDownloadRequest {
     pub mount_id: MountId,
     pub remote_path: RemotePath,
     pub target: FolderDownloadTarget,
+    pub split_offer: Channel<FolderSplitOffer>,
 }
 
 pub struct FolderDownloadContext<'a> {
@@ -113,28 +119,6 @@ pub async fn download_folder(
         0,
         None,
     );
-    let _permit = match context
-        .manager
-        .acquire(TransferDirection::Download, &cancel)
-        .await
-    {
-        Ok(permit) => permit,
-        Err(error) => {
-            let paused = registration.finish();
-            let result = match error {
-                AppError::Cancelled if paused => Err(AppError::TransferPaused),
-                other => Err(other),
-            };
-            emit_terminal(
-                &context.app,
-                &request.transfer_id,
-                TransferDirection::Download,
-                0,
-                &result,
-            );
-            return result;
-        }
-    };
     let progress = Arc::new(AtomicU64::new(0));
     let app = context.app.clone();
     let transfer_id = request.transfer_id.clone();
@@ -146,13 +130,17 @@ pub async fn download_folder(
         .download_behavior()
         .await
         .verify_hash_after_download;
+    let state = context.app.state::<crate::AppState>();
     let mut executor = FolderExecutor {
         api: context.api,
         manager: context.manager,
         mount_id: &request.mount_id,
         target: &request.target,
         cancel: &cancel,
+        scan_slots: &state.folder_scan_slots,
         verify_hash,
+        split_offer: Some((&state.folder_split_choices, &request.split_offer)),
+        restore_packages: None,
         progress: move |transferred, total| {
             progress_for_events.store(transferred, Ordering::Relaxed);
             emit_progress(
@@ -166,7 +154,6 @@ pub async fn download_folder(
         },
     };
     let mut retries_completed = 0_u32;
-    let state = context.app.state::<crate::AppState>();
     let result = loop {
         let result = state
             .logger
@@ -212,26 +199,16 @@ pub async fn download_folder(
     result
 }
 
-struct FolderManifest {
-    directories: Vec<PathBuf>,
-    files: Vec<FolderManifestFile>,
-    total_bytes: u64,
-}
-
-struct FolderManifestFile {
-    remote_path: RemotePath,
-    relative_path: PathBuf,
-    size: u64,
-    hash: String,
-}
-
 struct FolderExecutor<'a, F> {
     api: &'a KoofrApi,
     manager: &'a TransferManager,
     mount_id: &'a MountId,
     target: &'a FolderDownloadTarget,
     cancel: &'a CancellationToken,
+    scan_slots: &'a Semaphore,
     verify_hash: bool,
+    split_offer: Option<(&'a FolderSplitChoices, &'a Channel<FolderSplitOffer>)>,
+    restore_packages: Option<bool>,
     progress: F,
 }
 
@@ -244,10 +221,16 @@ where
         remote_path: RemotePath,
         transfer_id: &str,
     ) -> Result<TransferResult, AppError> {
+        let manifest = self.prepare_manifest(remote_path).await?;
+        let _permit = self
+            .manager
+            .acquire(TransferDirection::Download, self.cancel)
+            .await?;
+        self.ensure_active()?;
         FolderDownloadTarget::from_selected(self.target.0.clone()).await?;
         let staging = self.target.staging_path()?;
         tokio::fs::create_dir(&staging).await?;
-        let result = self.run_staged(remote_path, transfer_id, &staging).await;
+        let result = self.run_staged(&manifest, transfer_id, &staging).await;
         if let Err(error) = result {
             // Report why the download stopped, not a later clean-up problem.
             let _ = tokio::fs::remove_dir_all(&staging).await;
@@ -256,20 +239,48 @@ where
         result
     }
 
-    async fn run_staged(
+    async fn prepare_manifest(
         &mut self,
         remote_path: RemotePath,
+    ) -> Result<FolderManifest, AppError> {
+        let scan = {
+            let _slot = tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => return Err(AppError::Cancelled),
+                result = self.scan_slots.acquire() => result.map_err(|_| AppError::Cancelled)?,
+            };
+            scan_folder(
+                self.api,
+                self.mount_id,
+                &remote_path,
+                self.cancel,
+                self.restore_packages != Some(false),
+            )
+            .await?
+        };
+        let count = scan.package_count();
+        if count > 0
+            && self.restore_packages.is_none()
+            && let Some((choices, channel)) = self.split_offer
+        {
+            self.restore_packages = Some(choices.ask(channel, count, self.cancel).await?);
+        }
+        scan.into_manifest(remote_path, self.restore_packages == Some(true))
+    }
+
+    async fn run_staged(
+        &mut self,
+        manifest: &FolderManifest,
         transfer_id: &str,
         staging: &Path,
     ) -> Result<TransferResult, AppError> {
-        let manifest = self.build_manifest(remote_path).await?;
         (self.progress)(0, Some(manifest.total_bytes));
         for directory in &manifest.directories {
             self.ensure_active()?;
             tokio::fs::create_dir_all(staging.join(directory)).await?;
         }
         let (transferred, integrity_status) =
-            self.download_files(&manifest, staging, transfer_id).await?;
+            self.download_files(manifest, staging, transfer_id).await?;
         self.ensure_active()?;
         let published = crate::file_ops::publish_without_overwrite(
             staging.to_path_buf(),
@@ -285,59 +296,6 @@ where
         })
     }
 
-    async fn build_manifest(&self, root: RemotePath) -> Result<FolderManifest, AppError> {
-        let mut queue = VecDeque::from([(root, PathBuf::new())]);
-        let mut directories = Vec::new();
-        let mut files = Vec::new();
-        let mut total_bytes = 0_u64;
-
-        while let Some((remote_directory, relative_directory)) = queue.pop_front() {
-            self.ensure_active()?;
-            let mut entries = tokio::select! {
-                result = self.api.list_files(self.mount_id, &remote_directory) => result?,
-                () = self.cancel.cancelled() => return Err(AppError::Cancelled),
-            };
-            entries.sort_by(|left, right| {
-                left.name
-                    .to_lowercase()
-                    .cmp(&right.name.to_lowercase())
-                    .then_with(|| left.name.cmp(&right.name))
-            });
-            let mut used_names = HashSet::new();
-            for entry in entries {
-                let name = RemoteName::parse(entry.name)?;
-                let local_name = allocate_local_segment(&name, &mut used_names);
-                let relative_path = relative_directory.join(local_name);
-                let remote_path = remote_directory.join(&name)?;
-                match entry.entry_type.as_str() {
-                    "dir" | "folder" => {
-                        directories.push(relative_path.clone());
-                        queue.push_back((remote_path, relative_path));
-                    }
-                    "file" => {
-                        let size = u64::try_from(entry.size)
-                            .map_err(|_| AppError::InvalidInput("remote file size"))?;
-                        total_bytes = total_bytes
-                            .checked_add(size)
-                            .ok_or(AppError::InvalidInput("folder download size"))?;
-                        files.push(FolderManifestFile {
-                            remote_path,
-                            relative_path,
-                            size,
-                            hash: entry.hash,
-                        });
-                    }
-                    _ => return Err(AppError::InvalidInput("remote entry type")),
-                }
-            }
-        }
-        Ok(FolderManifest {
-            directories,
-            files,
-            total_bytes,
-        })
-    }
-
     async fn download_files(
         &mut self,
         manifest: &FolderManifest,
@@ -350,8 +308,36 @@ where
         } else {
             crate::transfer::IntegrityStatus::NotRequested
         };
+        if !manifest.files.is_empty()
+            && manifest
+                .files
+                .iter()
+                .all(|file| matches!(file.source, FolderSource::Split(_)))
+        {
+            integrity_status = crate::transfer::IntegrityStatus::Verified;
+        }
         for file in &manifest.files {
             self.ensure_active()?;
+            let hash = match &file.source {
+                FolderSource::Split(identity) => {
+                    let restore = RestoreParts {
+                        api: self.api,
+                        manager: self.manager,
+                        mount: self.mount_id,
+                        path: &file.remote_path,
+                        transfer_id,
+                        cancel: self.cancel,
+                    };
+                    restore
+                        .restore_in_folder(identity, &staging.join(&file.relative_path), |bytes| {
+                            (self.progress)(transferred + bytes, Some(manifest.total_bytes));
+                        })
+                        .await?;
+                    transferred += file.size;
+                    continue;
+                }
+                FolderSource::File(hash) => hash,
+            };
             let response = tokio::select! {
                 result = self.api.download_response(self.mount_id, &file.remote_path) => result?,
                 () = self.cancel.cancelled() => return Err(AppError::Cancelled),
@@ -397,7 +383,7 @@ where
             drop(output);
             let file_status = crate::transfer::verify_file_integrity(
                 &output_path,
-                &file.hash,
+                hash,
                 self.cancel,
                 self.verify_hash,
             )
@@ -479,14 +465,15 @@ fn truncate_utf16(value: &str, max_units: usize) -> String {
 mod tests {
     use httpmock::MockServer;
     use serde_json::json;
+    use sha2::{Digest, Sha256};
 
     use crate::file_ops::RemoteName;
 
     use super::{
-        FolderDownloadTarget,
+        FolderDownloadTarget, FolderSplitChoice,
         test_support::{
-            authenticated_api, file_json, mock_content, mock_listing, mock_token, run_executor,
-            temporary_parent,
+            authenticated_api, choose_and_run, file_json, mock_content, mock_listing, mock_token,
+            run_executor, temporary_parent,
         },
     };
 
@@ -546,6 +533,135 @@ mod tests {
         tokio::fs::remove_dir_all(parent)
             .await
             .expect("remove test directory");
+    }
+
+    #[tokio::test]
+    async fn asks_before_restoring_nested_packages_and_preserves_extra_files_and_siblings() {
+        let server = MockServer::start_async().await;
+        mock_token(&server).await;
+        let hash = |bytes: &[u8]| {
+            Sha256::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        let manifest = json!({
+            "format": "raw-binary-concatenation", "version": 1,
+            "fileName": "report.pdf", "totalBytes": 4, "partBytes": 2, "fileSha256": hash(b"abcd"),
+            "parts": [
+                {"index": 0, "size": 2, "sha256": hash(b"ab")},
+                {"index": 1, "size": 2, "sha256": hash(b"cd")}
+            ]
+        })
+        .to_string();
+        mock_listing(
+            &server,
+            "/Root",
+            json!({"files": [file_json("Level", "dir", 0)]}),
+        )
+        .await;
+        mock_listing(
+            &server,
+            "/Root/Level",
+            json!({"files": [
+                file_json("Renamed package", "dir", 0),
+                file_json("report.pdf", "file", 8)
+            ]}),
+        )
+        .await;
+        mock_listing(
+            &server,
+            "/Root/Level/Renamed package",
+            json!({"files": [
+                file_json("manifest.json", "file", manifest.len() as i64),
+                file_json("part-0000000001.bin", "file", 2),
+                file_json("part-0000000002.bin", "file", 2),
+                file_json("restore.sh", "file", 6),
+                file_json("notes.txt", "file", 4)
+            ]}),
+        )
+        .await;
+        mock_content(&server, "/Root/Level/report.pdf", "existing").await;
+        for (name, body) in [
+            ("manifest.json", manifest.as_str()),
+            ("part-0000000001.bin", "ab"),
+            ("part-0000000002.bin", "cd"),
+            ("restore.sh", "script"),
+            ("notes.txt", "keep"),
+        ] {
+            mock_content(
+                &server,
+                &format!("/Root/Level/Renamed package/{name}"),
+                body,
+            )
+            .await;
+        }
+        let api = authenticated_api(&server).await;
+        let parent = temporary_parent("split-choice").await;
+        let restored = FolderDownloadTarget::from_parent(
+            parent.clone(),
+            &RemoteName::parse("Restored".to_owned()).unwrap(),
+        )
+        .await
+        .unwrap();
+        let result = choose_and_run(&api, &restored, "/Root", FolderSplitChoice::Restore)
+            .await
+            .unwrap();
+        assert_eq!(result.bytes_transferred, 16);
+        assert_eq!(
+            tokio::fs::read(restored.as_path().join("Level/report.pdf"))
+                .await
+                .unwrap(),
+            b"existing"
+        );
+        assert_eq!(
+            tokio::fs::read(restored.as_path().join("Level/report (2).pdf"))
+                .await
+                .unwrap(),
+            b"abcd"
+        );
+        let remaining = restored.as_path().join("Level/Renamed package");
+        assert_eq!(
+            tokio::fs::read(remaining.join("notes.txt")).await.unwrap(),
+            b"keep"
+        );
+        assert!(!remaining.join("manifest.json").exists());
+        assert!(!remaining.join("restore.sh").exists());
+        assert!(!remaining.join("part-0000000001.bin").exists());
+
+        let raw = FolderDownloadTarget::from_parent(
+            parent.clone(),
+            &RemoteName::parse("Raw".to_owned()).unwrap(),
+        )
+        .await
+        .unwrap();
+        choose_and_run(&api, &raw, "/Root", FolderSplitChoice::Keep)
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::fs::read(
+                raw.as_path()
+                    .join("Level/Renamed package/part-0000000002.bin")
+            )
+            .await
+            .unwrap(),
+            b"cd"
+        );
+        assert!(!raw.as_path().join("Level/report (2).pdf").exists());
+
+        let cancelled = FolderDownloadTarget::from_parent(
+            parent.clone(),
+            &RemoteName::parse("Cancelled".to_owned()).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            choose_and_run(&api, &cancelled, "/Root", FolderSplitChoice::Cancel).await,
+            Err(crate::error::AppError::Cancelled)
+        ));
+        assert!(!cancelled.as_path().exists());
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 2);
+        tokio::fs::remove_dir_all(parent).await.unwrap();
     }
 
     #[tokio::test]

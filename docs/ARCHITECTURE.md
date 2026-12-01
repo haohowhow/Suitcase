@@ -19,6 +19,7 @@
   - [传输管线](#传输管线)
   - [单文件下载：字节级续传](#单文件下载字节级续传)
   - [分卷上传设计](#分卷上传设计)
+  - [分卷包下载与还原](#分卷包下载与还原)
   - [文件夹递归下载](#文件夹递归下载)
   - [网络错误自动恢复](#网络错误自动恢复)
   - [应用工作目录](#应用工作目录)
@@ -296,6 +297,20 @@ src-tauri/src/
 
 相关文件：`transfer/split_upload.rs`、`transfer/split_package.rs`、`split_commands.rs`。
 
+### 分卷包下载与还原
+
+文件列表立即按默认分卷包名称显示原文件图标。后台按可见区域分批探测，并优先复用账户隔离的目录清单与识别结果。首次读取 `manifest.json` 后可先更新图标，核对分卷齐全后再启用还原。切换目录会取消探测，收到 HTTP 429 时会暂停该账户和挂载点的远端探测 60 秒。诊断日志按批记录错误码、HTTP 状态和次数。
+
+选择「下载并还原为原文件」后，Rust 重新读取清单，将清单和其指纹与账户、挂载点、包路径和目标文件绑定到一次性下载授权。首次下载直接使用该清单，自动重试或恢复时再向云端核对。外接盘目录清单缺少大小时可按分卷名识别包，下载阶段校验实际字节数和 SHA-256。
+
+还原任务按清单顺序直接将数据写入目标目录中的一个临时文件。暂停、网络中断或重启后，账户隔离的检查点用于核对清单版本。应用根据临时文件的长度计算当前卷及其卷内偏移，使用 HTTP Range 续传。若服务端返回完整卷，只从头下载当前卷。已下载分卷和完整临时文件都会核验 SHA-256，校验通过后按原文件名原子发布，发布时遇到重名则使用空闲的编号名称。
+
+相关文件：`transfer/split_download.rs`、`transfer/split_package.rs`、`split_download_commands.rs`。
+
+下载整个文件夹时，Rust 在递归扫描中复用已读取的目录清单检查子目录中的分卷包。直接对分卷包目录使用「下载」会保留分卷目录结构。要还原该包本身，使用「下载并还原为原文件」。发现完整的子分卷包后，通过 Tauri Channel 向窗口发出一次选择请求，由窗口调用 `reply_folder_split_offer` 提交选择。扫描使用独立的并发限制，等待确认期间会释放扫描槽位，超过 5 分钟未响应则结束任务。确认后申请下载槽位并创建暂存目录。选择还原时，原文件写入分卷包所在的上一级，分卷包内额外的项目按原层级保留。原文件在整个目录的临时树中完成 SHA-256 校验，随文件夹一起发布。重试以整个文件夹为单位。
+
+分卷还原的下载目录不可用时，传输面板仍可显示和放弃其检查点，过期清理也可释放预留文件名。清理只会删除可访问且通过路径检查的暂存文件。
+
 ### 文件夹递归下载
 
 `folder_download.rs` 的实现步骤：
@@ -442,17 +457,17 @@ Windows 按需同步作为预览模式与经典同步并存。`cloud_files.rs` �
 
 设置：`get_settings`, `update_settings`, `update_file_scan_concurrency`, `update_download_settings`, `update_logging_settings`, `update_transfer_settings`, `update_work_directory`, `clear_metadata_cache`, `clear_logs`, `select_work_directory`, `update_appearance_settings`, `update_general_settings`, `update_transfer_advanced_settings`, `update_download_behavior_settings`, `update_bandwidth_settings`, `update_notification_settings`, `update_link_defaults`, `update_security_settings`, `update_history_policy`, `app_version_info`
 
-文件浏览：`list_mounts`, `list_files`, `search_files`, `list_recent`, `list_shared`, `list_trash`。`search_files` 分页调用 Koofr 的 `/api/v2/search`，可限定到挂载点或其目录，结果包含挂载点与项目路径供预览、下载及定位。界面按文件类型、大小和修改日期筛选返回的元数据。
+文件浏览：`list_mounts`, `list_files`, `begin_split_package_scan`, `scan_split_packages`, `cancel_split_package_scan`, `search_files`, `list_recent`, `list_shared`, `list_trash`。`search_files` 分页调用 Koofr 的 `/api/v2/search`，可限定到挂载点或其目录，结果包含挂载点与项目路径供预览、下载及定位。界面按文件类型、大小和修改日期筛选返回的元数据。
 
 文件操作：`create_folder`, `rename_entry`, `move_entry`, `copy_entry`, `delete_entry`, `restore_trash`, `empty_trash`, `open_downloaded_file`, `open_downloaded_folder`, `open_external_page`
 
 文件工具：`file_tools_mounts`, `begin_file_tools`, `scan_file_tools`, `file_tools_usage`, `verify_file_tools`, `cancel_file_tools_verification`, `remove_file_tools_entry`, `close_file_tools`。Rust 为每次扫描分配会话 ID，退出文件工具或切换账户时释放内存结果与取消令牌。目录请求在所有挂载间共享并发上限，范围 1–1024，默认 128，每次扫描开始时读取设置。普通扫描与文件浏览共用有时效的元数据缓存，强制扫描直接请求云端；磁盘缓存模式在扫描结束时集中保存。目录遍历按挂载独立统计，使用 Tauri Channel 报告目录数与核验字节数。内容核验须由用户针对候选组触发。清理只接受当前扫描中的项目，使用 Koofr 主存储条件删除；共享与外接位置提供查看及核验。已注册 Vault 目录跳过扫描，分卷与配套恢复文件不参与查重清理。
 
-本地路径授权：`select_upload_file`, `select_upload_items`, `discard_upload_selection`, `select_download_location`, `select_download_folder`, `select_download_directory`, `validate_download_directory`, `prepare_download_location`, `prepare_download_folder`。多选和原生拖放从 Rust 取得文件或目录授权。主窗口确认拖放目的地后，传输入口逐一消费授权。
+本地路径授权：`select_upload_file`, `select_upload_items`, `discard_upload_selection`, `select_download_location`, `select_download_folder`, `select_download_directory`, `validate_download_directory`, `prepare_download_location`, `prepare_download_folder`, `prepare_split_download`。多选和原生拖放从 Rust 取得文件或目录授权。主窗口确认拖放目的地后，传输入口逐一消费授权。
 
 同步：`select_sync_folder`, `list_sync_pairs`, `create_sync_pair`, `get_native_sync_capability`, `suggested_on_demand_sync_root`, `create_on_demand_sync_pair`, `migrate_sync_pair_to_on_demand`, `open_sync_root`, `set_sync_pair_paused`, `run_sync_pair_now`, `list_sync_issues`, `list_sync_tasks`, `list_sync_files`, `remove_sync_pair`
 
-传输：`upload_file`, `upload_folder`, `upload_split_file`, `download_file`, `download_folder`, `cancel_transfer`, `pause_transfer`, `list_resumable_transfers`, `list_download_history`, `clear_finished_download_history`, `resume_transfer`, `discard_resumable_transfer`, `show_floating_context_menu`, `set_floating_window_compact`, `open_main_window_from_floating`, `set_taskbar_badge`。批量操作先在窗口队列中排队，再分批进入 Rust 传输管线以预留检查点容量。文件夹上传先校验目录树，再依次创建目录和上传文件，共用取消、并发和限速机制。中断时保留已经上传的内容。
+传输：`upload_file`, `upload_folder`, `upload_split_file`, `download_file`, `download_folder`, `download_split_package`, `cancel_transfer`, `pause_transfer`, `list_resumable_transfers`, `list_download_history`, `clear_finished_download_history`, `resume_transfer`, `discard_resumable_transfer`, `show_floating_context_menu`, `set_floating_window_compact`, `open_main_window_from_floating`, `set_taskbar_badge`。批量操作先在窗口队列中排队，再分批进入 Rust 传输管线以预留检查点容量。文件夹上传先校验目录树，再依次创建目录和上传文件，共用取消、并发和限速机制。中断时保留已经上传的内容。
 
 分享链接：`list_public_links`, `create_public_link`, `delete_public_link`
 

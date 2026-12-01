@@ -31,10 +31,14 @@ pub enum AppError {
     Cancelled,
     #[error("the interrupted transfer can be resumed or retried")]
     TransferPaused,
+    #[error("the folder split package choice timed out")]
+    FolderSplitChoiceTimeout,
     #[error("the remote transfer ended before all bytes were received")]
     IncompleteTransfer,
     #[error("download integrity verification failed")]
     Integrity,
+    #[error("the verified parts do not match the full-file checksum in the split manifest")]
+    SplitFileIntegrity,
     #[error("the transfer identifier is already active")]
     DuplicateTransfer,
     #[error("remote service returned HTTP {status}")]
@@ -108,8 +112,10 @@ impl AppError {
             Self::Forbidden => "forbidden",
             Self::Cancelled => "cancelled",
             Self::TransferPaused => "transfer_paused",
+            Self::FolderSplitChoiceTimeout => "folder_split_choice_timeout",
             Self::IncompleteTransfer => "incomplete_transfer",
             Self::Integrity => "integrity_error",
+            Self::SplitFileIntegrity => "split_file_integrity_error",
             Self::DuplicateTransfer => "duplicate_transfer",
             Self::RemoteStatus { .. } => "remote_error",
             Self::Network(_) => "network_error",
@@ -270,6 +276,10 @@ impl From<AppError> for CommandError {
                 "account_identity_unavailable",
                 "无法确认当前 Koofr 账户，请重新登录后重试。",
             ),
+            AppError::InvalidInput("split package changed") => Self::new(
+                "split_package_changed",
+                "分卷包清单已变化，请刷新文件列表后重新开始还原。",
+            ),
             AppError::InvalidInput(_) => {
                 Self::new("invalid_input", "输入的路径或名称无效，请检查后重试。")
             }
@@ -292,12 +302,20 @@ impl From<AppError> for CommandError {
             AppError::TransferPaused => {
                 Self::new("transfer_paused", "传输已暂停，可从传输面板继续。")
             }
+            AppError::FolderSplitChoiceTimeout => Self::new(
+                "folder_split_choice_timeout",
+                "等待分卷包下载选择超时，请重新发起文件夹下载。",
+            ),
             AppError::IncompleteTransfer => {
                 Self::new("incomplete_transfer", "传输未完整结束，请重试。")
             }
             AppError::Integrity => {
                 Self::new("integrity_error", "下载的文件校验未通过，未保存到本地。")
             }
+            AppError::SplitFileIntegrity => Self::new(
+                "split_file_integrity_error",
+                "分卷校验已通过，但整文件校验值与清单不符。请检查分卷包清单。",
+            ),
             AppError::RemoteStatus { .. } => {
                 Self::new("remote_error", "Koofr 暂时无法完成此操作。")
             }

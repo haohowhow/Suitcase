@@ -5,6 +5,7 @@ use crate::error::AppError;
 use super::{
     TransferDirection,
     checkpoint::{RecoveryKind, ResumableTransfer, TransferCheckpoint},
+    split_download::snapshot_partial_length,
     split_part_io::committed_bytes,
     split_upload::split_progress,
 };
@@ -31,6 +32,22 @@ pub(super) async fn snapshot(
                 bytes_transferred,
                 total_bytes: checkpoint.expected_size,
                 split_progress: None,
+            })
+        }
+        TransferCheckpoint::SplitDownload(checkpoint) => {
+            let bytes_transferred = snapshot_partial_length(&checkpoint)
+                .await?
+                .unwrap_or(0)
+                .min(checkpoint.package.total_bytes);
+            let split_progress = Some(checkpoint.package.progress_at(bytes_transferred)?);
+            Ok(ResumableTransfer {
+                bytes_transferred,
+                total_bytes: checkpoint.package.total_bytes,
+                name: checkpoint.package.file_name,
+                transfer_id: checkpoint.transfer_id,
+                direction: TransferDirection::Download,
+                recovery_kind: RecoveryKind::ByteResume,
+                split_progress,
             })
         }
         TransferCheckpoint::VaultDownload(checkpoint) => {

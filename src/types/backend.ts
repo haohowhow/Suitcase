@@ -4,6 +4,9 @@ export interface CommandError {
     | 'not_authenticated'
     | 'account_identity_unavailable'
     | 'invalid_input'
+    | 'split_package_changed'
+    | 'split_file_integrity_error'
+    | 'folder_split_choice_timeout'
     | 'conflict'
     | 'not_found'
     | 'forbidden'
@@ -140,6 +143,24 @@ export interface CreatePublicLinkOptions {
   readonly expireDays: number
   readonly requirePassword: boolean
 }
+
+export interface SplitPackageInfo {
+  readonly fileName: string
+  readonly totalBytes: number
+  readonly manifestSha256: string
+}
+
+export type SplitPackageProbeUpdate =
+  | { readonly kind: 'hint'; readonly path: string; readonly name: string }
+  | { readonly kind: 'confirmed'; readonly path: string; readonly package: SplitPackageInfo }
+  | { readonly kind: 'clear_hint'; readonly path: string }
+
+export interface FolderSplitOffer {
+  readonly requestId: string
+  readonly packageCount: number
+}
+
+export type FolderSplitChoice = 'restore' | 'keep' | 'cancel'
 
 export interface RemoteFile {
   name: string
