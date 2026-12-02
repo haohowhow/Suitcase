@@ -444,6 +444,7 @@ export const catalog: Record<string, string> = {
   'Koofr 未能建立登录会话，请重试。': 'Could not start a session. Please try again.',
   '未能建立登录会话，请重试。': 'Could not start a session. Please try again.',
   '登录失败，请稍后重试。': 'Sign-in failed. Please try again later.',
+  'Koofr 暂时限制了登录请求，请稍后再试。': 'Koofr is temporarily limiting sign-in requests. Try again later.',
   '暂时无法退出登录，请重试。': 'Could not sign out right now. Please try again.',
   '无法恢复保存的登录信息，请手动登录。': 'Could not restore your saved sign-in. Please sign in manually.',
   '无法加载应用设置。': 'Could not load app settings.',

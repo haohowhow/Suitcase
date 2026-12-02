@@ -204,9 +204,19 @@ pub async fn restore_saved_login(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> CommandResult<LoginBootstrap> {
-    if state.api.session_info().await.authenticated {
+    let session = state.api.session_info().await;
+    if session.authenticated {
         return Ok(LoginBootstrap {
-            session: state.api.session_info().await,
+            session,
+            saved_email: state.settings.remembered_email().await,
+        });
+    }
+    let _file_tools = state.file_tools.account_change().await;
+    // Another restore or a manual login may have completed while this call waited.
+    let session = state.api.session_info().await;
+    if session.authenticated {
+        return Ok(LoginBootstrap {
+            session,
             saved_email: state.settings.remembered_email().await,
         });
     }
@@ -237,7 +247,6 @@ pub async fn restore_saved_login(
             saved_email: None,
         });
     };
-    let _file_tools = state.file_tools.account_change().await;
     let session = state
         .api
         .authenticate(&email, password.as_str())

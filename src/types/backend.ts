@@ -1,6 +1,7 @@
 export interface CommandError {
   code:
     | 'authentication_failed'
+    | 'authentication_rate_limited'
     | 'not_authenticated'
     | 'account_identity_unavailable'
     | 'invalid_input'

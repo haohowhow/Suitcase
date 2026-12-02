@@ -109,6 +109,7 @@ export function commandErrorMessage(error: unknown, fallback: string) {
 
 const englishErrorMessages: Partial<Record<CommandError['code'], string>> = {
   authentication_failed: 'The email or app password is incorrect.',
+  authentication_rate_limited: 'Koofr is temporarily limiting sign-in requests. Try again later.',
   not_authenticated: 'Connect a Koofr account first.',
   account_identity_unavailable: 'The current Koofr account could not be verified.',
   invalid_input: 'The request contains an invalid path, name, or identifier.',
@@ -154,13 +155,18 @@ export function isCommandErrorCode(error: unknown, code: CommandError['code']) {
     && (error as Partial<CommandError>).code === code
 }
 
+let savedLoginInFlight: Promise<LoginBootstrap> | undefined
+
 export const koofr = {
   connect(email: string, appPassword: string, rememberPassword: boolean) {
     return invoke<KoofrSession>('connect_koofr', { email, appPassword, rememberPassword })
   },
 
   restoreSavedLogin() {
-    return invoke<LoginBootstrap>('restore_saved_login')
+    savedLoginInFlight ??= invoke<LoginBootstrap>('restore_saved_login').finally(() => {
+      savedLoginInFlight = undefined
+    })
+    return savedLoginInFlight
   },
 
   disconnect() {

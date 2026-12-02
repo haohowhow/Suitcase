@@ -103,6 +103,20 @@ impl KoofrApi {
     }
 
     pub async fn authenticate(&self, email: &str, password: &str) -> Result<SessionInfo, AppError> {
+        let result = self.exchange_app_password(email, password).await;
+        if let Err(error) = &result
+            && let Some(logger) = &self.logger
+        {
+            logger.command_error("auth", "authenticate", None, error);
+        }
+        result
+    }
+
+    async fn exchange_app_password(
+        &self,
+        email: &str,
+        password: &str,
+    ) -> Result<SessionInfo, AppError> {
         if email.trim().is_empty() || password.is_empty() {
             return Err(AppError::InvalidInput("credentials"));
         }
@@ -120,8 +134,10 @@ impl KoofrApi {
             .timeout(METADATA_TIMEOUT)
             .json(&Credentials { email, password });
         let response = self.send("authenticate", request).await?;
-        if response.status() == StatusCode::UNAUTHORIZED {
-            return Err(AppError::AuthenticationFailed);
+        match response.status() {
+            StatusCode::UNAUTHORIZED => return Err(AppError::AuthenticationFailed),
+            StatusCode::TOO_MANY_REQUESTS => return Err(AppError::AuthenticationRateLimited),
+            _ => {}
         }
         let response = Self::expect_status(response, &[StatusCode::OK])?;
         let user_id = response
@@ -1002,6 +1018,31 @@ mod tests {
         mock.assert_async().await;
         assert!(matches!(error, AppError::AuthenticationFailed));
         assert!(!api.session_info().await.authenticated);
+    }
+
+    #[tokio::test]
+    async fn reports_login_rate_limiting_without_retrying() {
+        let server = MockServer::start_async().await;
+        let mock = server
+            .mock_async(|when, then| {
+                when.method(POST).path("/token");
+                then.status(429).body("private synthetic response");
+            })
+            .await;
+        let api = KoofrApi::new(&server.base_url()).expect("create API client");
+
+        let error = api
+            .authenticate("person@example.invalid", "synthetic-test-password")
+            .await
+            .expect_err("respect the login rate limit");
+
+        assert!(matches!(error, AppError::AuthenticationRateLimited));
+        assert_eq!(error.safe_log_fields()["httpStatus"], 429);
+        let command_error = crate::error::CommandError::from(error);
+        assert_eq!(command_error.code, "authentication_rate_limited");
+        assert!(command_error.diagnostic.is_none());
+        assert!(!api.session_info().await.authenticated);
+        mock.assert_calls_async(1).await;
     }
 
     #[tokio::test]
