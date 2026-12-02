@@ -47,7 +47,18 @@ import type {
   SyncRootKind,
 } from '../types/backend'
 import type {
-  FileToolsEntry, FileToolsEntryId, FileToolsMountListing, FileToolsProgress, FileToolsResults, FileToolsScope,
+  BatchRenameListing,
+  BatchRenameProgress,
+  BatchRenameReport,
+  BatchRenameRequestItem,
+  FileToolsEntry,
+  FileToolsEntryId,
+  FileToolsInsightsPage,
+  FileToolsInsightsQuery,
+  FileToolsMountListing,
+  FileToolsProgress,
+  FileToolsResults,
+  FileToolsScope,
 } from '../types/fileTools'
 import type { SplitUploadSettings } from '../types/files'
 import type { FloatingTransferSnapshot } from '../features/transfers/floatingTransfer'
@@ -376,6 +387,38 @@ export const koofr = {
 
   removeFileToolsEntry(id: string, target: FileToolsEntryId, keep?: FileToolsEntryId) {
     return invoke<FileToolsResults>('remove_file_tools_entry', { id, target, keep: keep ?? null })
+  },
+
+  fileToolsInsightsFiles(id: string, query: FileToolsInsightsQuery) {
+    return invoke<FileToolsInsightsPage>('file_tools_insights_files', { id, query })
+  },
+
+  removeFileToolsFile(id: string, target: FileToolsEntryId) {
+    return invoke<FileToolsResults>('remove_file_tools_file', { id, target })
+  },
+
+  fileToolsRenameList(mountId: string, path: string, refresh = false) {
+    return invoke<BatchRenameListing>('file_tools_rename_list', { mountId, path, refresh })
+  },
+
+  executeFileToolsBatchRename(
+    operationId: string,
+    mountId: string,
+    parentPath: string,
+    items: readonly BatchRenameRequestItem[],
+    onProgress: (progress: BatchRenameProgress) => void,
+  ) {
+    return invoke<BatchRenameReport>('execute_file_tools_batch_rename', {
+      operationId,
+      mountId,
+      parentPath,
+      items,
+      channel: new Channel(onProgress),
+    })
+  },
+
+  cancelFileToolsBatchRename(operationId: string) {
+    return invoke<void>('cancel_file_tools_batch_rename', { operationId })
   },
 
   listMounts(refresh = false) {

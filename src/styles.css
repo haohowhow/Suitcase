@@ -1194,7 +1194,7 @@ html.floating-window-root #root {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   padding-bottom: 8px;
 }
 
@@ -1327,11 +1327,63 @@ html.floating-window-root #root {
 }
 
 .sidebar__section-label {
-  margin: 0 11px 4px;
+  margin: 0 11px 2px;
   color: var(--subtle);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+.sidebar__section-toggle {
+  width: 100%;
+  margin: 0 0 2px;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--subtle);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-micro) ease-out,
+    color var(--motion-micro) ease-out;
+}
+
+.sidebar__section-toggle:hover {
+  background: rgba(15, 23, 42, 0.045);
+  color: var(--muted);
+}
+
+.sidebar__section-toggle--active {
+  color: var(--accent-dark);
+}
+
+.sidebar__section-toggle-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--subtle);
+}
+
+.sidebar__section--collapsed .sidebar__nav {
+  display: none;
+}
+
+.nav-item--tool {
+  min-height: 29px;
+  font-size: 12.5px;
+  gap: 9px;
+}
+
+.nav-item--tool.nav-item--active::before {
+  top: 7px;
+  bottom: 7px;
 }
 
 .sidebar__footer {
@@ -7195,9 +7247,18 @@ select.input {
   .nav-item__label,
   .footer-link__label,
   .sidebar__section-label,
+  .sidebar__section-toggle,
   .storage,
   .nav-badge--muted {
     display: none;
+  }
+
+  .sidebar__section--collapsed .sidebar__nav {
+    display: grid;
+  }
+
+  .nav-item--tool {
+    min-height: 32px;
   }
 
   .sidebar__nav,
@@ -7416,6 +7477,10 @@ select.input {
 .app-shell[data-density="compact"] .vault-file-row {
   min-height: var(--density-row-height);
   padding-block: 2px;
+}
+
+.app-shell[data-density="compact"] .nav-item--tool {
+  min-height: 27px;
 }
 
 .app-shell[data-density="compact"] .transfer-item {

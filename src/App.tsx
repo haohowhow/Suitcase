@@ -46,6 +46,7 @@ import type {
   FilePreviewInfo,
   VaultEntry,
 } from './types/backend'
+import type { FileToolId } from './types/fileTools'
 import type { DownloadTarget, SplitUploadSettings, UploadMode } from './types/files'
 
 const FilePreviewModal = lazy(() =>
@@ -213,11 +214,12 @@ function App() {
 
   const sync = useSyncManager(authState, showNotice)
   const activeViewRef = useRef(activeView)
+  const fileToolsViewRef = useRef<FileToolId>('usage')
   useEffect(() => {
     activeViewRef.current = activeView
   }, [activeView])
   const notifyFileToolsScanComplete = useCallback(() => {
-    if (activeViewRef.current !== 'fileTools') {
+    if (activeViewRef.current !== 'fileTools' || fileToolsViewRef.current === 'rename') {
       showNotice('文件工具扫描已完成')
     }
   }, [showNotice])
@@ -226,6 +228,18 @@ function App() {
     onRemoteChange: workspace.refreshCurrent,
     onBackgroundScanComplete: notifyFileToolsScanComplete,
   })
+  useEffect(() => {
+    fileToolsViewRef.current = fileTools.view
+  }, [fileTools.view])
+
+  const fileToolsBadges = useMemo(() => (
+    fileTools.results
+      ? {
+          empty: fileTools.results.emptyFolders.length,
+          duplicates: fileTools.results.duplicates.length + fileTools.results.candidates.length,
+        }
+      : undefined
+  ), [fileTools.results])
 
   const openDownloadDestination = useCallback((
     files: DownloadTarget[],
@@ -878,6 +892,11 @@ function App() {
     }
   }, [workspace.activeMountId, workspace.loadDirectory, workspace.path])
 
+  const selectFileTool = useCallback((tool: FileToolId) => {
+    fileTools.setView(tool)
+    setActiveView('fileTools')
+  }, [fileTools.setView])
+
   const openMountFromPlaces = useCallback((mountId: string) => {
     setActiveView('files')
     void workspace.loadDirectory(mountId, '/')
@@ -910,7 +929,7 @@ function App() {
   useEffect(() => {
     if (authState !== 'signedIn') return
     const navigationShortcuts: readonly NavView[] = [
-      'files', 'recent', 'shared', 'trash', 'sync', 'vault', 'fileTools', 'places',
+      'files', 'recent', 'shared', 'trash', 'sync', 'vault', 'places', 'fileTools',
     ]
     // Registered on `document`: workspace handlers and these global ones share
     // the bubble phase, and the window-level fallbacks below run after them.
@@ -1063,12 +1082,15 @@ function App() {
           <AppSidebar
             activeView={activeView}
             onSelect={selectNavigation}
+            activeFileTool={fileTools.view}
+            onSelectFileTool={selectFileTool}
+            fileToolsBadges={fileToolsBadges}
             transferVisible={transferVisible}
             activeTransferCount={activeTransferCount}
             onToggleTransfers={handleToggleTransfers}
             syncActiveCount={syncActiveCount}
             syncIssueCount={syncIssueCount}
-            fileToolsActive={fileTools.work === 'scan' || fileTools.work === 'verify'}
+            fileToolsActive={fileTools.work === 'scan' || fileTools.work === 'verify' || fileTools.batchRenameProgress !== null}
             mountCount={workspace.mounts.length}
             onSettingsClick={handleOpenSettings}
             onLogoutClick={logout}

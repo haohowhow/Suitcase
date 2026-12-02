@@ -9,7 +9,7 @@
 - `features/transfers/`：上传与下载传输队列界面。
 - `features/sync/`：多组本地文件夹与 Koofr 主存储目录之间双向同步的管理、状态与问题列表。
 - `features/vault/`：Vault 注册管理、解密目录浏览与加密文件操作界面。
-- `features/file-tools/`：文件工具入口页、扫描范围配置，以及空间占用、空文件夹与重复文件核查界面。
+- `features/file-tools/`：空间占用、存储洞察（大文件排行 / 文件类型 / 冷数据）、空文件夹、重复文件核查、批量重命名与可复用扫描范围选择器（`ScanScopePicker.tsx`），各工具由侧栏「文件工具」可折叠分组直达。
 - `services/`：类型化的 Tauri 命令与传输事件封装。
 - `types/`：前端领域类型。
 

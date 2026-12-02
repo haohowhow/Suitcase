@@ -63,4 +63,51 @@ describe('AppSidebar', () => {
     await user.click(screen.getByRole('button', { name: '退出登录' }))
     expect(onLogoutClick).toHaveBeenCalledTimes(1)
   })
+
+  it('routes file tools directly from the collapsible sidebar section and renders counts', async () => {
+    const user = userEvent.setup()
+    const onSelectFileTool = vi.fn()
+
+    render(
+      <AppSidebar
+        activeView="fileTools"
+        activeFileTool="insights"
+        onSelect={vi.fn()}
+        onSelectFileTool={onSelectFileTool}
+        fileToolsBadges={{ empty: 4, duplicates: 2 }}
+        transferVisible={false}
+        activeTransferCount={0}
+        onToggleTransfers={vi.fn()}
+        syncActiveCount={0}
+        syncIssueCount={0}
+        fileToolsActive
+        mountCount={1}
+        onSettingsClick={vi.fn()}
+        onLogoutClick={vi.fn()}
+        onHelpClick={vi.fn()}
+        storageName="Koofr"
+        storageUsed={2500}
+        storageTotal={10000}
+      />,
+    )
+
+    const toggle = screen.getByRole('button', { name: /文件工具/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByLabelText('文件工具正在扫描')).not.toBeNull()
+
+    const insightsBtn = screen.getByRole('button', { name: '存储洞察' })
+    expect(insightsBtn.getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('button', { name: /空文件夹/ }).textContent).toContain('4')
+    expect(screen.getByRole('button', { name: /重复文件/ }).textContent).toContain('2')
+
+    await user.click(screen.getByRole('button', { name: '批量重命名' }))
+    expect(onSelectFileTool).toHaveBeenCalledWith('rename')
+
+    await user.click(screen.getByRole('button', { name: '空间占用' }))
+    expect(onSelectFileTool).toHaveBeenCalledWith('usage')
+
+    await user.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByLabelText('文件工具正在扫描')).not.toBeNull()
+  })
 })

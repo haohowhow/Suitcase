@@ -1,20 +1,26 @@
 import {
   ArrowDownToLine,
+  ChartColumn,
+  ChevronDown,
   ChevronRight,
   Clock3,
   Cloud,
+  CopyCheck,
+  FilePenLine,
   Folder,
   FolderSync,
+  FolderX,
   HelpCircle,
   Keyboard,
   LockKeyhole,
   LogOut,
+  PieChart,
   Settings,
   Share2,
   Trash2,
-  Wrench,
 } from 'lucide-react'
-import { memo } from 'react'
+import { memo, useState } from 'react'
+import type { FileToolId } from '../types/fileTools'
 import { formatStorageMegabytes } from '../utils/format'
 
 export type NavView = 'files' | 'recent' | 'shared' | 'trash' | 'sync' | 'vault' | 'places' | 'fileTools'
@@ -26,16 +32,31 @@ const fileItems: ReadonlyArray<{ readonly id: NavView; readonly label: string; r
   { id: 'trash', label: '回收站', icon: Trash2, shortcut: 'Ctrl+4' },
 ]
 
-const workspaceToolItems: ReadonlyArray<{ readonly id: NavView; readonly label: string; readonly icon: typeof FolderSync; readonly shortcut: string }> = [
+const storageSyncItems: ReadonlyArray<{ readonly id: NavView; readonly label: string; readonly icon: typeof FolderSync; readonly shortcut: string }> = [
   { id: 'sync', label: '同步', icon: FolderSync, shortcut: 'Ctrl+5' },
   { id: 'vault', label: '私人保险箱', icon: LockKeyhole, shortcut: 'Ctrl+6' },
-  { id: 'fileTools', label: '文件工具', icon: Wrench, shortcut: 'Ctrl+7' },
-  { id: 'places', label: '存储位置', icon: Cloud, shortcut: 'Ctrl+8' },
+  { id: 'places', label: '存储位置', icon: Cloud, shortcut: 'Ctrl+7' },
 ]
+
+const fileToolItems: ReadonlyArray<{ readonly id: FileToolId; readonly label: string; readonly icon: typeof PieChart }> = [
+  { id: 'usage', label: '空间占用', icon: PieChart },
+  { id: 'insights', label: '存储洞察', icon: ChartColumn },
+  { id: 'empty', label: '空文件夹', icon: FolderX },
+  { id: 'duplicates', label: '重复文件', icon: CopyCheck },
+  { id: 'rename', label: '批量重命名', icon: FilePenLine },
+]
+
+export interface FileToolsSidebarBadges {
+  readonly empty?: number
+  readonly duplicates?: number
+}
 
 interface AppSidebarProps {
   readonly activeView: NavView
   readonly onSelect: (view: NavView) => void
+  readonly activeFileTool?: FileToolId
+  readonly onSelectFileTool?: (tool: FileToolId) => void
+  readonly fileToolsBadges?: FileToolsSidebarBadges
   readonly transferVisible: boolean
   readonly activeTransferCount: number
   readonly onToggleTransfers: () => void
@@ -55,6 +76,9 @@ interface AppSidebarProps {
 export const AppSidebar = memo(function AppSidebar({
   activeView,
   onSelect,
+  activeFileTool = 'usage',
+  onSelectFileTool,
+  fileToolsBadges,
   transferVisible,
   activeTransferCount,
   onToggleTransfers,
@@ -70,6 +94,8 @@ export const AppSidebar = memo(function AppSidebar({
   storageUsed,
   storageTotal,
 }: AppSidebarProps) {
+  const [fileToolsOpen, setFileToolsOpen] = useState(true)
+
   const storagePercent = storageUsed !== null && storageTotal !== null && storageTotal > 0
     ? Math.min(100, Math.max(0, (storageUsed / storageTotal) * 100))
     : 0
@@ -97,12 +123,11 @@ export const AppSidebar = memo(function AppSidebar({
         </div>
 
         <div className="sidebar__section">
-          <p className="sidebar__section-label">工具与存储</p>
-          <nav className="sidebar__nav" aria-label="工具与存储导航">
-            {workspaceToolItems.map(({ id, label, icon: Icon, shortcut }) => {
+          <p className="sidebar__section-label">存储与同步</p>
+          <nav className="sidebar__nav" aria-label="存储与同步导航">
+            {storageSyncItems.map(({ id, label, icon: Icon, shortcut }) => {
               const showSyncIssues = id === 'sync' && syncIssueCount > 0
               const showSyncActive = id === 'sync' && syncIssueCount === 0 && syncActiveCount > 0
-              const showFileToolsActive = id === 'fileTools' && fileToolsActive
               const showMountCount = id === 'places' && mountCount > 1
               return (
                 <button
@@ -121,10 +146,63 @@ export const AppSidebar = memo(function AppSidebar({
                     </span>
                   ) : showSyncActive ? (
                     <span className="nav-dot nav-dot--active" aria-label="正在同步" />
-                  ) : showFileToolsActive ? (
-                    <span className="nav-dot nav-dot--active" aria-label="文件工具正在扫描" />
                   ) : showMountCount ? (
                     <span className="nav-badge nav-badge--muted">{mountCount}</span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </nav>
+        </div>
+
+        <div className={`sidebar__section sidebar__section--tools${fileToolsOpen ? '' : ' sidebar__section--collapsed'}`}>
+          <button
+            type="button"
+            className={`sidebar__section-toggle${!fileToolsOpen && activeView === 'fileTools' ? ' sidebar__section-toggle--active' : ''}`}
+            aria-expanded={fileToolsOpen}
+            title="文件工具 (Ctrl+8)"
+            onClick={() => setFileToolsOpen((open) => !open)}
+          >
+            <span>文件工具</span>
+            <span className="sidebar__section-toggle-meta">
+              {fileToolsActive ? (
+                <span className="nav-dot nav-dot--active" aria-label="文件工具正在扫描" />
+              ) : null}
+              {fileToolsOpen ? (
+                <ChevronDown size={13} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
+              )}
+            </span>
+          </button>
+
+          <nav className="sidebar__nav" aria-label="文件工具导航">
+            {fileToolItems.map(({ id, label, icon: Icon }) => {
+              const isActive = activeView === 'fileTools' && activeFileTool === id
+              const badgeCount = id === 'empty'
+                ? (fileToolsBadges?.empty ?? 0)
+                : id === 'duplicates'
+                  ? (fileToolsBadges?.duplicates ?? 0)
+                  : 0
+              return (
+                <button
+                  className={`nav-item nav-item--tool${isActive ? ' nav-item--active' : ''}`}
+                  key={id}
+                  type="button"
+                  title={label}
+                  onClick={() => {
+                    if (onSelectFileTool) {
+                      onSelectFileTool(id)
+                    } else {
+                      onSelect('fileTools')
+                    }
+                  }}
+                  aria-current={isActive ? 'page' : undefined}
+                >
+                  <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="nav-item__label">{label}</span>
+                  {badgeCount > 0 ? (
+                    <span className="nav-badge nav-badge--muted">{badgeCount}</span>
                   ) : null}
                 </button>
               )

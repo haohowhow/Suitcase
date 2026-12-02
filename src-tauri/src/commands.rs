@@ -127,7 +127,7 @@ pub async fn connect_koofr(
     app_password: String,
     remember_password: bool,
 ) -> CommandResult<SessionInfo> {
-    let _file_tools = state.file_tools.account_change();
+    let _file_tools = state.file_tools.account_change().await;
     state.split_package_probes.cancel(None);
     // Switching accounts pauses rather than cancels: the previous account's
     // resumable transfers keep their checkpoints and show up again on its next login.
@@ -237,7 +237,7 @@ pub async fn restore_saved_login(
             saved_email: None,
         });
     };
-    let _file_tools = state.file_tools.account_change();
+    let _file_tools = state.file_tools.account_change().await;
     let session = state
         .api
         .authenticate(&email, password.as_str())
@@ -275,7 +275,7 @@ pub async fn restore_saved_login(
 
 #[tauri::command]
 pub async fn disconnect_koofr(state: State<'_, AppState>) -> CommandResult<()> {
-    let _file_tools = state.file_tools.account_change();
+    let _file_tools = state.file_tools.account_change().await;
     state.split_package_probes.cancel(None);
     // Signing out (also the idle timeout) pauses transfers so they can be resumed
     // after the next sign-in, and lets them save their state before the session ends.
