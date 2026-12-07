@@ -313,6 +313,8 @@ pub fn run() {
             link_commands::list_public_links,
             link_commands::create_public_link,
             link_commands::delete_public_link,
+            link_commands::update_public_link_validity,
+            link_commands::update_public_link_password,
             commands::restore_trash,
             commands::empty_trash,
             commands::create_folder,

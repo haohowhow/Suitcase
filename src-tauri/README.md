@@ -4,7 +4,7 @@
 
 - `src/file_ops/`：校验挂载点 ID、远程路径、远程名称与本地选择路径。
 - `src/koofr_api/`：认证、挂载点、目录列表、创建文件夹、复制、移动、删除、内容请求与基础分享链接。
-- `src/link_commands.rs`：下载链接与接收文件链接的查询、创建、撤销。
+- `src/link_commands.rs`：下载链接与接收文件链接的查询、创建、有效期与密码修改、撤销。
 - `src/transfer/`、`src/folder_download.rs`：流式上传与下载、单文件 Range 续传、通用二进制分卷续传、持久化恢复检查点、递归目录清单、进度事件、取消与下载临时内容清理。
 - `src/sync.rs`：按账户隔离的经典同步与按需同步；SQLite WAL 基线、占位符条目、问题与操作日志、本地监听、远端扫描、`.syncignore`、三方比较、条件上传与删除，以及回收站删除。
 - `src/cloud_files.rs`：Windows CFAPI 能力检测、同步根注册与连接、占位符创建与更新、数据水合、固定状态、Provider 状态，以及校验身份后的解除注册。

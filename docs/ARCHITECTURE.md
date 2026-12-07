@@ -469,7 +469,7 @@ Windows 按需同步作为预览模式与经典同步并存。`cloud_files.rs` �
 
 传输：`upload_file`, `upload_folder`, `upload_split_file`, `download_file`, `download_folder`, `download_split_package`, `cancel_transfer`, `pause_transfer`, `list_resumable_transfers`, `list_download_history`, `clear_finished_download_history`, `resume_transfer`, `discard_resumable_transfer`, `show_floating_context_menu`, `set_floating_window_compact`, `open_main_window_from_floating`, `set_taskbar_badge`。批量操作先在窗口队列中排队，再分批进入 Rust 传输管线以预留检查点容量。文件夹上传先校验目录树，再依次创建目录和上传文件，共用取消、并发和限速机制。中断时保留已经上传的内容。
 
-分享链接：`list_public_links`, `create_public_link`, `delete_public_link`
+分享链接：`list_public_links`, `create_public_link`, `delete_public_link`, `update_public_link_validity`, `update_public_link_password`
 
 Vault：`list_vaults`, `unlock_vault`, `lock_vault`, `list_vault_files`, `create_vault_folder`, `rename_vault_entry`, `relocate_vault_entry`, `delete_vault_entries`, `upload_vault_file`, `download_vault_file`, `create_vault`, `remove_vault`, `export_vault_rclone_config`, `import_vault_rclone_config`
 

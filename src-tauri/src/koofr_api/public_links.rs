@@ -36,6 +36,12 @@ pub struct PublicLink {
     pub kind: PublicLinkKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generated_password: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_from: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_to: Option<u64>,
+    #[serde(default)]
+    pub password_required: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +60,41 @@ struct RemotePublicLink {
     has_password: bool,
     #[serde(default)]
     password: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_timestamp")]
+    valid_from: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_optional_timestamp")]
+    valid_to: Option<u64>,
+    #[serde(default)]
+    password_required: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RemoteTimestamp {
+    Unsigned(u64),
+    Signed(i64),
+    Text(String),
+}
+
+fn deserialize_optional_timestamp<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Some(value) = Option::<RemoteTimestamp>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    match value {
+        RemoteTimestamp::Unsigned(ts) => Ok((ts > 0).then_some(ts)),
+        RemoteTimestamp::Signed(ts) => Ok((ts > 0).then_some(ts as u64)),
+        RemoteTimestamp::Text(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            let ts = trimmed.parse::<i64>().map_err(serde::de::Error::custom)?;
+            Ok((ts > 0).then_some(ts as u64))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -85,7 +126,10 @@ impl RemotePublicLink {
             short_url: self.short_url,
             has_password: self.has_password,
             kind,
-            generated_password: self.password,
+            generated_password: self.password.filter(|value| !value.is_empty()),
+            valid_from: self.valid_from,
+            valid_to: self.valid_to,
+            password_required: self.password_required,
         }
     }
 }
@@ -128,7 +172,15 @@ struct CreateLinkRequest<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LinkValidity {
-    valid_to: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    valid_from: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    valid_to: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct LinkPassword<'a> {
+    password: &'a str,
 }
 
 #[derive(Debug)]
@@ -205,7 +257,7 @@ impl KoofrApi {
         mount_id: &MountId,
         link_id: &str,
         kind: PublicLinkKind,
-        valid_to: u64,
+        valid_to: Option<u64>,
     ) -> Result<PublicLink, AppError> {
         let link_id = PublicLinkId::parse(link_id)?;
         let mut url = self.public_link_endpoint(mount_id, kind, &link_id)?;
@@ -215,7 +267,10 @@ impl KoofrApi {
         let request = self
             .authenticated_request(Method::PUT, url)
             .await?
-            .json(&LinkValidity { valid_to });
+            .json(&LinkValidity {
+                valid_from: None,
+                valid_to,
+            });
         let response = self.send("set_public_link_validity", request).await?;
         let response = Self::expect_status(response, &[StatusCode::OK])?;
         let payload: RemotePublicLink = self.decode_json(response).await?;
@@ -238,6 +293,49 @@ impl KoofrApi {
         }
         let request = self.authenticated_request(Method::PUT, url).await?;
         let response = self.send("reset_public_link_password", request).await?;
+        let response = Self::expect_status(response, &[StatusCode::OK])?;
+        let payload: RemotePublicLink = self.decode_json(response).await?;
+        Ok(payload.with_kind(kind))
+    }
+
+    pub async fn set_public_link_password(
+        &self,
+        mount_id: &MountId,
+        link_id: &str,
+        kind: PublicLinkKind,
+        password: &str,
+    ) -> Result<PublicLink, AppError> {
+        let link_id = PublicLinkId::parse(link_id)?;
+        let mut url = self.public_link_endpoint(mount_id, kind, &link_id)?;
+        {
+            let mut segments = url
+                .path_segments_mut()
+                .map_err(|_| AppError::Initialization)?;
+            segments.push("password").push("set");
+        }
+        let request = self
+            .authenticated_request(Method::PUT, url)
+            .await?
+            .json(&LinkPassword { password });
+        let response = self.send("set_public_link_password", request).await?;
+        let response = Self::expect_status(response, &[StatusCode::OK])?;
+        let payload: RemotePublicLink = self.decode_json(response).await?;
+        Ok(payload.with_kind(kind))
+    }
+
+    pub async fn remove_public_link_password(
+        &self,
+        mount_id: &MountId,
+        link_id: &str,
+        kind: PublicLinkKind,
+    ) -> Result<PublicLink, AppError> {
+        let link_id = PublicLinkId::parse(link_id)?;
+        let mut url = self.public_link_endpoint(mount_id, kind, &link_id)?;
+        url.path_segments_mut()
+            .map_err(|_| AppError::Initialization)?
+            .push("password");
+        let request = self.authenticated_request(Method::DELETE, url).await?;
+        let response = self.send("remove_public_link_password", request).await?;
         let response = Self::expect_status(response, &[StatusCode::OK])?;
         let payload: RemotePublicLink = self.decode_json(response).await?;
         Ok(payload.with_kind(kind))

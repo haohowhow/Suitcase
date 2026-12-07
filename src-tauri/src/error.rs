@@ -293,6 +293,12 @@ impl From<AppError> for CommandError {
                 "split_package_changed",
                 "分卷包清单已变化，请刷新文件列表后重新开始还原。",
             ),
+            AppError::InvalidInput("link expiration") => {
+                Self::new("invalid_input", "链接有效期设置无效，请检查后重试。")
+            }
+            AppError::InvalidInput("link password") => {
+                Self::new("invalid_input", "分享密码需为 6 至 16 位英文字母或数字。")
+            }
             AppError::InvalidInput(_) => {
                 Self::new("invalid_input", "输入的路径或名称无效，请检查后重试。")
             }

@@ -137,6 +137,9 @@ export interface PublicLink {
   readonly hasPassword: boolean
   readonly kind: PublicLinkKind
   readonly generatedPassword?: string
+  readonly validFrom?: number
+  readonly validTo?: number
+  readonly passwordRequired?: boolean
 }
 
 export interface CreatePublicLinkOptions {
@@ -144,6 +147,16 @@ export interface CreatePublicLinkOptions {
   readonly expireDays: number
   readonly requirePassword: boolean
 }
+
+export type PublicLinkValidityUpdate =
+  | { readonly mode: 'never' }
+  | { readonly mode: 'expireDays'; readonly days: number }
+  | { readonly mode: 'expireAt'; readonly validTo: number }
+
+export type PublicLinkPasswordUpdate =
+  | { readonly mode: 'reset' }
+  | { readonly mode: 'remove' }
+  | { readonly mode: 'set'; readonly password: string }
 
 export interface SplitPackageInfo {
   readonly fileName: string

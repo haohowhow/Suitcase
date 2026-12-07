@@ -835,6 +835,11 @@ function App() {
     void workspace.loadDirectory(mountId, targetPath)
   }, [workspace.loadDirectory])
 
+  const openLinkLocation = useCallback((mountId: string, path: string) => {
+    setActiveView('files')
+    void workspace.loadDirectory(mountId, path)
+  }, [workspace.loadDirectory])
+
   const restoreTrash = useCallback(async (items: TrashItem[]) => {
     if (items.length === 0) return
     setOperationBusy(true)
@@ -1147,6 +1152,8 @@ function App() {
             <Suspense fallback={<main className="workspace" />}>
               <ShareLinksWorkspace
                 mounts={workspace.mounts}
+                onOpenLocation={openLinkLocation}
+                onNotice={showNotice}
                 headerTabs={
                   <WorkspaceTabs
                     ariaLabel="共享视图"
