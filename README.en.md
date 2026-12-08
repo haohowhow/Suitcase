@@ -60,6 +60,7 @@ Suitcase is an unaffiliated, Windows-first alternative client built around a nat
 
 - **File browsing and operations**
   - Browse mounts, folders, recents, shared items, and trash.
+  - Pin frequently used cloud folders to the sidebar Favorites for one-click navigation. Pin or unpin from the current-folder toolbar, a folder's context menu, or the blank-area menu; favorites are isolated per account.
   - Detects connected Koofr, Google Drive, OneDrive, Dropbox, and other storage mounts.
   - Create folders, upload, download, rename, move, copy, delete, and restore from trash.
   - Press `Ctrl+K` to search the Koofr account index and filter by location, file type, size, or modified date. Results can be previewed, downloaded, or located in their containing folders.

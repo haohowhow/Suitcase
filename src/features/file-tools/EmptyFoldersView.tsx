@@ -68,41 +68,37 @@ export function EmptyFoldersView({
 
   return (
     <section className="ft-panel" aria-label="空文件夹">
-      <div className="ft-toolbar">
-        <div className="ft-toolbar__left">
-          <div className="ft-toolbar__heading">
-            <strong>空文件夹</strong>
-            <span className="ft-count-pill">{results.emptyFolders.length}</span>
-          </div>
+      {results.emptyFolders.length > 0 ? (
+        <div className="ft-toolbar">
           {removableCount > 0 && readonlyCount > 0 ? (
-            <div className="ft-filter-chips" role="group" aria-label="筛选空文件夹">
-              <button
-                className={`sync-filter-chip${effectiveFilter === 'all' ? ' sync-filter-chip--active' : ''}`}
-                type="button"
-                onClick={() => { setFilter('all'); setLimit(PAGE_SIZE) }}
-              >
-                全部 <span>{results.emptyFolders.length}</span>
-              </button>
-              <button
-                className={`sync-filter-chip${effectiveFilter === 'removable' ? ' sync-filter-chip--active' : ''}`}
-                type="button"
-                onClick={() => { setFilter('removable'); setLimit(PAGE_SIZE) }}
-              >
-                可清理 <span>{removableCount}</span>
-              </button>
-              <button
-                className={`sync-filter-chip${effectiveFilter === 'readonly' ? ' sync-filter-chip--active' : ''}`}
-                type="button"
-                onClick={() => { setFilter('readonly'); setLimit(PAGE_SIZE) }}
-              >
-                仅供查看 <span>{readonlyCount}</span>
-              </button>
+            <div className="ft-toolbar__left">
+              <div className="ft-filter-chips" role="group" aria-label="筛选空文件夹">
+                <button
+                  className={`sync-filter-chip${effectiveFilter === 'all' ? ' sync-filter-chip--active' : ''}`}
+                  type="button"
+                  onClick={() => { setFilter('all'); setLimit(PAGE_SIZE) }}
+                >
+                  全部 <span>{results.emptyFolders.length}</span>
+                </button>
+                <button
+                  className={`sync-filter-chip${effectiveFilter === 'removable' ? ' sync-filter-chip--active' : ''}`}
+                  type="button"
+                  onClick={() => { setFilter('removable'); setLimit(PAGE_SIZE) }}
+                >
+                  可清理 <span>{removableCount}</span>
+                </button>
+                <button
+                  className={`sync-filter-chip${effectiveFilter === 'readonly' ? ' sync-filter-chip--active' : ''}`}
+                  type="button"
+                  onClick={() => { setFilter('readonly'); setLimit(PAGE_SIZE) }}
+                >
+                  仅供查看 <span>{readonlyCount}</span>
+                </button>
+              </div>
             </div>
           ) : null}
-        </div>
 
-        <div className="ft-toolbar__right">
-          {results.emptyFolders.length > 0 ? (
+          <div className="ft-toolbar__right">
             <label className="search-box ft-search">
               <Search size={14} strokeWidth={1.8} />
               <input
@@ -113,9 +109,9 @@ export function EmptyFoldersView({
                 aria-label="筛选空文件夹"
               />
             </label>
-          ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {results.emptyFolders.length === 0 ? (
         <div className="empty-state ft-empty-compact">

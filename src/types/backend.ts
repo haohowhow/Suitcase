@@ -1,6 +1,7 @@
 export interface CommandError {
   code:
     | 'authentication_failed'
+    | 'authentication_rate_limited'
     | 'not_authenticated'
     | 'account_identity_unavailable'
     | 'invalid_input'
@@ -29,6 +30,12 @@ export interface CommandError {
     | 'vault_prompt_error'
   message: string
   diagnostic?: string
+}
+
+export interface FavoriteFolder {
+  readonly mountId: string
+  readonly path: string
+  readonly name: string
 }
 
 export interface KoofrSession {
@@ -136,6 +143,9 @@ export interface PublicLink {
   readonly hasPassword: boolean
   readonly kind: PublicLinkKind
   readonly generatedPassword?: string
+  readonly validFrom?: number
+  readonly validTo?: number
+  readonly passwordRequired?: boolean
 }
 
 export interface CreatePublicLinkOptions {
@@ -143,6 +153,16 @@ export interface CreatePublicLinkOptions {
   readonly expireDays: number
   readonly requirePassword: boolean
 }
+
+export type PublicLinkValidityUpdate =
+  | { readonly mode: 'never' }
+  | { readonly mode: 'expireDays'; readonly days: number }
+  | { readonly mode: 'expireAt'; readonly validTo: number }
+
+export type PublicLinkPasswordUpdate =
+  | { readonly mode: 'reset' }
+  | { readonly mode: 'remove' }
+  | { readonly mode: 'set'; readonly password: string }
 
 export interface SplitPackageInfo {
   readonly fileName: string

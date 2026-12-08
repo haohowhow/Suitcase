@@ -28,21 +28,30 @@ use crate::{
     transfer::TransferDirection,
 };
 
+pub mod batch_rename;
+pub mod insights;
+
+use insights::ToolsInsightsSummary;
+
 type CommandResult<T> = Result<T, CommandError>;
 
 #[derive(Default)]
-pub struct FileTools(Mutex<Registry>);
+pub struct FileTools {
+    registry: Mutex<Registry>,
+    rename_session: tokio::sync::Mutex<()>,
+}
 
 #[derive(Default)]
 struct Registry {
     account_changes: usize,
     current: Option<(Uuid, Arc<Run>)>,
+    batch_rename: Option<(Uuid, CancellationToken)>,
 }
 
 #[derive(Default)]
 struct Run {
     closed: CancellationToken,
-    data: tokio::sync::Mutex<Option<Scan>>,
+    data: tokio::sync::RwLock<Option<Scan>>,
     verification: Mutex<Option<CancellationToken>>,
 }
 
@@ -51,17 +60,28 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl FileTools {
-    pub fn account_change(&self) -> AccountChange<'_> {
-        let mut registry = lock(&self.0);
-        registry.account_changes += 1;
-        if let Some((_, run)) = registry.current.take() {
-            run.closed.cancel();
+    pub async fn account_change(&self) -> AccountChange<'_> {
+        {
+            let mut registry = lock(&self.registry);
+            registry.account_changes += 1;
+            if let Some((_, run)) = registry.current.take() {
+                run.closed.cancel();
+            }
+            if let Some((_, cancel)) = registry.batch_rename.as_ref() {
+                cancel.cancel();
+            }
         }
-        AccountChange(self)
+        // Keep the old session available until any in-flight move and rollback finish.
+        let mut change = AccountChange {
+            tools: self,
+            _session: None,
+        };
+        change._session = Some(self.rename_session.lock().await);
+        change
     }
 
     fn run(&self, id: Uuid) -> Result<Arc<Run>, AppError> {
-        lock(&self.0)
+        lock(&self.registry)
             .current
             .as_ref()
             .filter(|(current, _)| *current == id)
@@ -70,11 +90,14 @@ impl FileTools {
     }
 }
 
-pub struct AccountChange<'a>(&'a FileTools);
+pub struct AccountChange<'a> {
+    tools: &'a FileTools,
+    _session: Option<tokio::sync::MutexGuard<'a, ()>>,
+}
 
 impl Drop for AccountChange<'_> {
     fn drop(&mut self) {
-        lock(&self.0.0).account_changes -= 1;
+        lock(&self.tools.registry).account_changes -= 1;
     }
 }
 
@@ -94,8 +117,8 @@ pub struct ToolsMountListing {
     shared_unavailable: bool,
 }
 
-async fn available_mounts(state: &AppState) -> Result<ToolsMountListing, AppError> {
-    let (mounts, shares) = tokio::join!(state.api.list_mounts(), state.api.list_shared());
+async fn available_mounts(api: &KoofrApi) -> Result<ToolsMountListing, AppError> {
+    let (mounts, shares) = tokio::join!(api.list_mounts(), api.list_shared());
     let mut result: Vec<_> = mounts?
         .into_iter()
         .map(|mount| ToolsMount {
@@ -139,7 +162,7 @@ pub struct EntryId {
     entry: usize,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     id: EntryId,
@@ -150,6 +173,8 @@ pub struct Entry {
     can_browse: bool,
     complete: bool,
     removable: bool,
+    modified: Option<i64>,
+    category: Option<insights::FileCategory>,
 }
 
 struct Node {
@@ -163,6 +188,7 @@ struct Node {
     listed: bool,
     modified: Option<i64>,
     protected: bool,
+    removed: bool,
     info: Option<FileInfo>,
     digest: Option<[u8; 32]>,
     unverified: bool,
@@ -181,6 +207,7 @@ impl Node {
             listed: false,
             modified: None,
             protected: false,
+            removed: false,
             info: None,
             digest: None,
             unverified: false,
@@ -208,8 +235,14 @@ impl Scope {
             complete: node.complete,
             removable: self.mount.primary
                 && !node.protected
+                && !node.removed
                 && entry != 0
                 && (node.empty || (!node.unverified && koofr_hash(self, node).is_some())),
+            modified: node.modified.and_then(insights::modified_millis),
+            category: node
+                .info
+                .as_ref()
+                .map(|info| insights::classify_file(&info.name, &info.content_type)),
         }
     }
 }
@@ -443,6 +476,7 @@ pub struct ToolsResults {
     empty_folders: Vec<Entry>,
     duplicates: Vec<Vec<Entry>>,
     candidates: Vec<CandidateGroup>,
+    insights: ToolsInsightsSummary,
 }
 
 #[derive(Serialize)]
@@ -503,6 +537,7 @@ impl Scan {
             empty_folders: Vec::new(),
             duplicates: Vec::new(),
             candidates: Vec::new(),
+            insights: insights::build_insights_summary(self, insights::now_millis()),
         };
         for (index, scope) in self.scopes.iter().enumerate() {
             results.roots.push(scope.entry(index, 0));
@@ -558,6 +593,7 @@ impl Scan {
         let nodes = &mut self.scopes[id.scope].nodes;
         let (size, files) = (nodes[id.entry].size, nodes[id.entry].files);
         nodes[id.entry].protected = true;
+        nodes[id.entry].removed = true;
         let mut child = id.entry;
         while let Some(parent) = nodes[child].parent {
             nodes[parent].size -= size;
@@ -573,7 +609,7 @@ impl Scan {
 
 #[tauri::command]
 pub async fn file_tools_mounts(state: State<'_, AppState>) -> CommandResult<ToolsMountListing> {
-    Ok(available_mounts(&state).await?)
+    Ok(available_mounts(&state.api).await?)
 }
 
 #[tauri::command]
@@ -581,7 +617,7 @@ pub async fn begin_file_tools(state: State<'_, AppState>) -> CommandResult<Uuid>
     if !state.api.session_info().await.authenticated {
         return Err(AppError::NotAuthenticated.into());
     }
-    let mut registry = lock(&state.file_tools.0);
+    let mut registry = lock(&state.file_tools.registry);
     if registry.account_changes != 0 {
         return Err(AppError::Cancelled.into());
     }
@@ -594,7 +630,7 @@ pub async fn begin_file_tools(state: State<'_, AppState>) -> CommandResult<Uuid>
 
 #[tauri::command]
 pub fn close_file_tools(state: State<'_, AppState>, id: Uuid) {
-    let mut registry = lock(&state.file_tools.0);
+    let mut registry = lock(&state.file_tools.registry);
     if registry
         .current
         .as_ref()
@@ -614,9 +650,10 @@ pub async fn scan_file_tools(
     channel: Channel<ToolsProgress>,
 ) -> CommandResult<ToolsResults> {
     let run = state.file_tools.run(id)?;
-    let mut data = run.data.try_lock().map_err(|_| AppError::Conflict)?;
+    let mut data = run.data.try_write().map_err(|_| AppError::Conflict)?;
     let scan = async {
-        let (mounts, vaults) = tokio::join!(available_mounts(&state), state.api.list_vault_repos());
+        let (mounts, vaults) =
+            tokio::join!(available_mounts(&state.api), state.api.list_vault_repos());
         let mounts = mounts?.mounts;
         let vaults = vaults.ok();
         let mut seen = HashSet::new();
@@ -694,7 +731,11 @@ pub async fn file_tools_usage(
     folder: EntryId,
 ) -> CommandResult<Vec<Entry>> {
     let run = state.file_tools.run(id)?;
-    let data = run.data.try_lock().map_err(|_| AppError::Conflict)?;
+    let data = tokio::select! {
+        biased;
+        _ = run.closed.cancelled() => return Err(AppError::Cancelled.into()),
+        guard = run.data.read() => guard,
+    };
     let scan = data.as_ref().ok_or(AppError::NotFound)?;
     let (scope, node) = scan.get(folder)?;
     if !node.listed {
@@ -730,7 +771,7 @@ pub async fn verify_file_tools(
     channel: Channel<ToolsProgress>,
 ) -> CommandResult<ToolsResults> {
     let run = state.file_tools.run(id)?;
-    let mut data = run.data.try_lock().map_err(|_| AppError::Conflict)?;
+    let mut data = run.data.try_write().map_err(|_| AppError::Conflict)?;
     let scan = data.as_mut().ok_or(AppError::NotFound)?;
     let entries = scan.buckets().remove(&size).ok_or(AppError::NotFound)?;
     let cancel = run.closed.child_token();
@@ -835,7 +876,7 @@ pub async fn remove_file_tools_entry(
     keep: Option<EntryId>,
 ) -> CommandResult<ToolsResults> {
     let run = state.file_tools.run(id)?;
-    let mut data = run.data.try_lock().map_err(|_| AppError::Conflict)?;
+    let mut data = run.data.try_write().map_err(|_| AppError::Conflict)?;
     let scan = data.as_mut().ok_or(AppError::NotFound)?;
     let remove = async {
         let (scope, node) = scan.get(target)?;

@@ -29,7 +29,6 @@ import {
   entryKey,
   entryParentPath,
   type FileToolsRemoval,
-  type FileToolsSummary,
 } from './fileToolsHelpers'
 
 const PAGE_SIZE = 40
@@ -37,7 +36,6 @@ type DuplicateFilter = 'all' | 'confirmed' | 'candidates'
 
 interface DuplicatesViewProps {
   readonly results: FileToolsResults
-  readonly summary: FileToolsSummary
   readonly busy: boolean
   readonly verifyingSize: number | null
   readonly progress: FileToolsProgress
@@ -50,7 +48,6 @@ interface DuplicatesViewProps {
 
 export function DuplicatesView({
   results,
-  summary,
   busy,
   verifyingSize,
   progress,
@@ -97,6 +94,18 @@ export function DuplicatesView({
   const showCandidates = filter === 'all' || filter === 'candidates'
   const totalGroups = results.duplicates.length + results.candidates.length
 
+  if (totalGroups === 0 && verifyingSize === null) {
+    return (
+      <div className="empty-state ft-empty-compact">
+        <span className="ft-empty-icon ft-empty-icon--success" aria-hidden="true">
+          <CheckCircle2 size={22} strokeWidth={1.7} />
+        </span>
+        <h2>没有发现重复文件</h2>
+        <p>当前扫描范围内不存在内容重复的文件或待核验候选。</p>
+      </div>
+    )
+  }
+
   return (
     <div className="ft-duplicates">
       <div className="ft-toolbar ft-toolbar--panel">
@@ -124,11 +133,6 @@ export function DuplicatesView({
               待核验候选 <span>{results.candidates.length}</span>
             </button>
           </div>
-          {summary.removableReclaimableBytes > 0 ? (
-            <span className="ft-pill ft-pill--accent">
-              最多可释放 {formatBytes(summary.removableReclaimableBytes)}
-            </span>
-          ) : null}
         </div>
 
         <div className="ft-toolbar__right">

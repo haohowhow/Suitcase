@@ -9,6 +9,8 @@ use thiserror::Error;
 pub enum AppError {
     #[error("authentication failed")]
     AuthenticationFailed,
+    #[error("Koofr is rate-limiting authentication requests")]
+    AuthenticationRateLimited,
     #[error("authentication is required")]
     NotAuthenticated,
     #[error("the authenticated account identity is unavailable")]
@@ -101,6 +103,7 @@ impl AppError {
     pub const fn log_code(&self) -> &'static str {
         match self {
             Self::AuthenticationFailed => "authentication_failed",
+            Self::AuthenticationRateLimited => "authentication_rate_limited",
             Self::NotAuthenticated => "not_authenticated",
             Self::AccountIdentityUnavailable => "account_identity_unavailable",
             Self::InvalidInput(_) => "invalid_input",
@@ -157,6 +160,12 @@ impl AppError {
                     Value::from(
                         "download checksum verification failed; temporary part was not published",
                     ),
+                );
+            }
+            Self::AuthenticationRateLimited => {
+                fields.insert(
+                    "httpStatus".to_owned(),
+                    Value::from(StatusCode::TOO_MANY_REQUESTS.as_u16()),
                 );
             }
             Self::RemoteStatus { status } => {
@@ -271,6 +280,10 @@ impl From<AppError> for CommandError {
                 "authentication_failed",
                 "邮箱或应用专用密码不正确，请检查后重试。",
             ),
+            AppError::AuthenticationRateLimited => Self::new(
+                "authentication_rate_limited",
+                "Koofr 暂时限制了登录请求，请稍后再试。",
+            ),
             AppError::NotAuthenticated => Self::new("not_authenticated", "请先连接 Koofr 账户。"),
             AppError::AccountIdentityUnavailable => Self::new(
                 "account_identity_unavailable",
@@ -280,6 +293,12 @@ impl From<AppError> for CommandError {
                 "split_package_changed",
                 "分卷包清单已变化，请刷新文件列表后重新开始还原。",
             ),
+            AppError::InvalidInput("link expiration") => {
+                Self::new("invalid_input", "链接有效期设置无效，请检查后重试。")
+            }
+            AppError::InvalidInput("link password") => {
+                Self::new("invalid_input", "分享密码需为 6 至 16 位英文字母或数字。")
+            }
             AppError::InvalidInput(_) => {
                 Self::new("invalid_input", "输入的路径或名称无效，请检查后重试。")
             }

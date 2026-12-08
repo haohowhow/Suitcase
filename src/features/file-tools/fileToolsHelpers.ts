@@ -1,15 +1,22 @@
+import type { FileKind } from '../../types/files'
 import type {
+  FileCategory,
+  FileToolId,
   FileToolsEntry,
+  FileToolsInsightsSummary,
   FileToolsMount,
   FileToolsResults,
+  ScanFileToolId,
+  TypeBreakdownItem,
 } from '../../types/fileTools'
 
-export type FileToolId = 'usage' | 'empty' | 'duplicates'
+export type { FileToolId, ScanFileToolId }
 export type FileToolsWork = 'scan' | 'verify' | 'remove' | 'browse'
 
 export interface FileToolsRemoval {
   readonly target: FileToolsEntry
   readonly keep?: FileToolsEntry
+  readonly kind?: 'empty' | 'duplicate' | 'file'
 }
 
 export interface FileToolsSummary {
@@ -25,6 +32,43 @@ export interface FileToolsSummary {
   readonly candidateFileCount: number
   readonly candidateEstimatedBytes: number
   readonly hasIncompleteRoot: boolean
+  readonly largestFile: FileToolsEntry | null
+  readonly largeFiles100mCount: number
+  readonly largeFiles100mBytes: number
+  readonly cold180dCount: number
+  readonly cold180dBytes: number
+  readonly cold365dCount: number
+  readonly cold365dBytes: number
+  readonly topCategory: TypeBreakdownItem | null
+}
+
+export const EMPTY_INSIGHTS_SUMMARY: FileToolsInsightsSummary = {
+  largestFile: null,
+  largeFiles100mCount: 0,
+  largeFiles100mBytes: 0,
+  cold180dCount: 0,
+  cold180dBytes: 0,
+  cold365dCount: 0,
+  cold365dBytes: 0,
+  unknownModifiedCount: 0,
+  typeBreakdown: [],
+}
+
+export const FILE_CATEGORY_META: Record<
+  FileCategory,
+  { readonly label: string; readonly colorVar: string; readonly iconKind: FileKind }
+> = {
+  video: { label: '视频', colorVar: '--file-video', iconKind: 'video' },
+  image: { label: '图片', colorVar: '--file-image', iconKind: 'image' },
+  audio: { label: '音频', colorVar: '--file-audio', iconKind: 'audio' },
+  document: { label: '文档与表格', colorVar: '--file-doc', iconKind: 'docx' },
+  archive: { label: '压缩包', colorVar: '--file-archive', iconKind: 'archive' },
+  code: { label: '代码与配置', colorVar: '--file-code', iconKind: 'code' },
+  disk: { label: '磁盘镜像', colorVar: '--file-disk', iconKind: 'disk' },
+  executable: { label: '可执行与安装包', colorVar: '--file-executable', iconKind: 'executable' },
+  database: { label: '数据库与数据表', colorVar: '--file-database', iconKind: 'database' },
+  font: { label: '字体', colorVar: '--file-font', iconKind: 'font' },
+  other: { label: '其他文件', colorVar: '--file-generic', iconKind: 'file' },
 }
 
 export function entryKey(entry: FileToolsEntry): string {
@@ -101,6 +145,8 @@ export function summarizeResults(results: FileToolsResults): FileToolsSummary {
     candidateEstimatedBytes += candidate.estimatedBytes
   }
 
+  const insights = results.insights ?? EMPTY_INSIGHTS_SUMMARY
+
   return {
     totalBytes,
     totalFiles,
@@ -114,6 +160,14 @@ export function summarizeResults(results: FileToolsResults): FileToolsSummary {
     candidateFileCount,
     candidateEstimatedBytes,
     hasIncompleteRoot,
+    largestFile: insights.largestFile,
+    largeFiles100mCount: insights.largeFiles100mCount,
+    largeFiles100mBytes: insights.largeFiles100mBytes,
+    cold180dCount: insights.cold180dCount,
+    cold180dBytes: insights.cold180dBytes,
+    cold365dCount: insights.cold365dCount,
+    cold365dBytes: insights.cold365dBytes,
+    topCategory: insights.typeBreakdown[0] ?? null,
   }
 }
 
@@ -134,6 +188,14 @@ export function formatSharePercent(size: number, total: number): string {
   if (pct < 0.1) return '<0.1%'
   if (pct >= 10) return `${pct.toFixed(0)}%`
   return `${pct.toFixed(1)}%`
+}
+
+export function formatColdAge(modifiedMs: number | null | undefined, nowMs: number = Date.now()): string {
+  if (!modifiedMs || !Number.isFinite(modifiedMs) || modifiedMs <= 0) return '—'
+  const diffDays = Math.max(1, Math.floor((nowMs - modifiedMs) / 86_400_000))
+  if (diffDays >= 365) return `${Math.floor(diffDays / 365)} 年前`
+  if (diffDays >= 30) return `${Math.floor(diffDays / 30)} 个月前`
+  return `${diffDays} 天前`
 }
 
 export function onlineMountIds(mounts: readonly FileToolsMount[]): string[] {

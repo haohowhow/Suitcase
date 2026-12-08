@@ -80,4 +80,22 @@ describe('CreateShareLinkDialog', () => {
       requirePassword: true,
     })
   })
+
+  it('toggles a QR code and displays expiration for the newly created link', async () => {
+    const user = userEvent.setup()
+    vi.mocked(publicLinks.create).mockResolvedValue({
+      ...CREATED,
+      validTo: Date.now() + 7 * 86_400_000,
+    })
+    render(<CreateShareLinkDialog mountId="mount_1" file={FILE} onClose={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: '创建链接' }))
+    await screen.findByRole('textbox', { name: '分享链接地址' })
+    expect(screen.getByText(/^到期于 /)).not.toBeNull()
+
+    await user.click(screen.getByRole('button', { name: '显示二维码' }))
+    expect(screen.getByRole('img', { name: 'report.pdf 的分享二维码' })).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: '收起二维码' }))
+    expect(screen.queryByRole('img', { name: 'report.pdf 的分享二维码' })).toBeNull()
+  })
 })

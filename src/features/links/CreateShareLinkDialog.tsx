@@ -1,10 +1,12 @@
-import { Copy, FileText, Folder, LoaderCircle, Share2 } from 'lucide-react'
+import { Copy, FileText, Folder, LoaderCircle, QrCode, Share2 } from 'lucide-react'
 import { useState } from 'react'
 import { Modal } from '../../components/Modal'
 import { commandErrorMessage } from '../../services/koofr'
 import { publicLinks } from '../../services/publicLinks'
 import type { PublicLink, PublicLinkKind, RemoteFile } from '../../types/backend'
 import { isDirectory } from '../../utils/format'
+import { ShareLinkQrCode } from './ShareLinkQrCode'
+import { formatLinkExpiration, linkDisplayLabel, linkShareUrl } from './linkUtils'
 
 interface CreateShareLinkDialogProps {
   readonly mountId: string
@@ -31,6 +33,7 @@ export function CreateShareLinkDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
+  const [showQr, setShowQr] = useState(false)
 
   const createLink = async () => {
     setBusy(true)
@@ -126,7 +129,10 @@ export function CreateShareLinkDialog({
           <div className="create-share-result" role="status">
             <strong>链接已创建</strong>
             <small>{created.kind === 'upload' ? '其他人可以向此文件夹上传文件。' : '其他人可以通过此链接下载所选项目。'}</small>
-            <input aria-label="分享链接地址" value={created.shortUrl || created.url} readOnly onFocus={(event) => event.currentTarget.select()} />
+            {created.validTo ? (
+              <small className="create-share-result__meta">{formatLinkExpiration(created).label}</small>
+            ) : null}
+            <input aria-label="分享链接地址" value={linkShareUrl(created)} readOnly onFocus={(event) => event.currentTarget.select()} />
             {created.generatedPassword ? (
               <input
                 aria-label="一次性生成的分享密码"
@@ -135,9 +141,23 @@ export function CreateShareLinkDialog({
                 onFocus={(event) => event.currentTarget.select()}
               />
             ) : null}
-            <button className="secondary-button" type="button" onClick={() => void copyLink()}>
-              <Copy aria-hidden="true" />{copied ? '已复制' : '复制链接'}
-            </button>
+            <div className="create-share-result__actions">
+              <button className="secondary-button" type="button" onClick={() => void copyLink()}>
+                <Copy aria-hidden="true" />{copied ? '已复制' : '复制链接'}
+              </button>
+              <button className="secondary-button" type="button" onClick={() => setShowQr((current) => !current)}>
+                <QrCode aria-hidden="true" />{showQr ? '收起二维码' : '显示二维码'}
+              </button>
+            </div>
+            {showQr ? (
+              <div className="create-share-result__qr">
+                <ShareLinkQrCode
+                  value={linkShareUrl(created)}
+                  label={`${linkDisplayLabel(created)} 的分享二维码`}
+                  size={156}
+                />
+              </div>
+            ) : null}
           </div>
         )}
 

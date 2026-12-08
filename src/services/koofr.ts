@@ -22,6 +22,7 @@ import type {
   LocatedFile,
   LocalFileSelection,
   LoginBootstrap,
+  FavoriteFolder,
   RemoteFile,
   SplitPackageProbeUpdate,
   FolderSplitChoice,
@@ -47,7 +48,18 @@ import type {
   SyncRootKind,
 } from '../types/backend'
 import type {
-  FileToolsEntry, FileToolsEntryId, FileToolsMountListing, FileToolsProgress, FileToolsResults, FileToolsScope,
+  BatchRenameListing,
+  BatchRenameProgress,
+  BatchRenameReport,
+  BatchRenameRequestItem,
+  FileToolsEntry,
+  FileToolsEntryId,
+  FileToolsInsightsPage,
+  FileToolsInsightsQuery,
+  FileToolsMountListing,
+  FileToolsProgress,
+  FileToolsResults,
+  FileToolsScope,
 } from '../types/fileTools'
 import type { SplitUploadSettings } from '../types/files'
 import type { FloatingTransferSnapshot } from '../features/transfers/floatingTransfer'
@@ -98,6 +110,7 @@ export function commandErrorMessage(error: unknown, fallback: string) {
 
 const englishErrorMessages: Partial<Record<CommandError['code'], string>> = {
   authentication_failed: 'The email or app password is incorrect.',
+  authentication_rate_limited: 'Koofr is temporarily limiting sign-in requests. Try again later.',
   not_authenticated: 'Connect a Koofr account first.',
   account_identity_unavailable: 'The current Koofr account could not be verified.',
   invalid_input: 'The request contains an invalid path, name, or identifier.',
@@ -143,13 +156,18 @@ export function isCommandErrorCode(error: unknown, code: CommandError['code']) {
     && (error as Partial<CommandError>).code === code
 }
 
+let savedLoginInFlight: Promise<LoginBootstrap> | undefined
+
 export const koofr = {
   connect(email: string, appPassword: string, rememberPassword: boolean) {
     return invoke<KoofrSession>('connect_koofr', { email, appPassword, rememberPassword })
   },
 
   restoreSavedLogin() {
-    return invoke<LoginBootstrap>('restore_saved_login')
+    savedLoginInFlight ??= invoke<LoginBootstrap>('restore_saved_login').finally(() => {
+      savedLoginInFlight = undefined
+    })
+    return savedLoginInFlight
   },
 
   disconnect() {
@@ -378,12 +396,59 @@ export const koofr = {
     return invoke<FileToolsResults>('remove_file_tools_entry', { id, target, keep: keep ?? null })
   },
 
+  fileToolsInsightsFiles(id: string, query: FileToolsInsightsQuery) {
+    return invoke<FileToolsInsightsPage>('file_tools_insights_files', { id, query })
+  },
+
+  removeFileToolsFile(id: string, target: FileToolsEntryId) {
+    return invoke<FileToolsResults>('remove_file_tools_file', { id, target })
+  },
+
+  fileToolsRenameList(mountId: string, path: string, refresh = false) {
+    return invoke<BatchRenameListing>('file_tools_rename_list', { mountId, path, refresh })
+  },
+
+  executeFileToolsBatchRename(
+    operationId: string,
+    mountId: string,
+    parentPath: string,
+    items: readonly BatchRenameRequestItem[],
+    onProgress: (progress: BatchRenameProgress) => void,
+  ) {
+    return invoke<BatchRenameReport>('execute_file_tools_batch_rename', {
+      operationId,
+      mountId,
+      parentPath,
+      items,
+      channel: new Channel(onProgress),
+    })
+  },
+
+  cancelFileToolsBatchRename(operationId: string) {
+    return invoke<void>('cancel_file_tools_batch_rename', { operationId })
+  },
+
   listMounts(refresh = false) {
     return invoke<KoofrMount[]>('list_mounts', { refresh })
   },
 
   listFiles(mountId: string, path = '/', refresh = false) {
     return invoke<RemoteFile[]>('list_files', { mountId, path, refresh })
+  },
+
+  listFavoriteFolders() {
+    return invoke<{ folders: FavoriteFolder[] }>('list_favorite_folders')
+      .then((result) => result.folders)
+  },
+
+  addFavoriteFolder(mountId: string, path: string, name: string) {
+    return invoke<{ folders: FavoriteFolder[] }>('add_favorite_folder', { mountId, path, name })
+      .then((result) => result.folders)
+  },
+
+  removeFavoriteFolder(mountId: string, path: string) {
+    return invoke<{ folders: FavoriteFolder[] }>('remove_favorite_folder', { mountId, path })
+      .then((result) => result.folders)
   },
 
   listRecent(refresh = false) {

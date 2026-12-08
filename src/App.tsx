@@ -27,6 +27,7 @@ import {
 import { readStoredTheme, storeTheme, type ThemeId } from './theme'
 import { useAppSettings } from './hooks/useAppSettings'
 import { useFileToolsManager } from './hooks/useFileToolsManager'
+import { useFavoriteFolders } from './hooks/useFavoriteFolders'
 import { useTransferManager } from './hooks/useTransferManager'
 import { useSyncManager } from './hooks/useSyncManager'
 import { useLatestRef } from './hooks/useLatestRef'
@@ -46,6 +47,7 @@ import type {
   FilePreviewInfo,
   VaultEntry,
 } from './types/backend'
+import type { FileToolId } from './types/fileTools'
 import type { DownloadTarget, SplitUploadSettings, UploadMode } from './types/files'
 
 const FilePreviewModal = lazy(() =>
@@ -207,17 +209,19 @@ function App() {
           : null
 
   const workspace = useKoofrWorkspace(authState === 'signedIn')
+  const favoriteFolders = useFavoriteFolders(authState === 'signedIn', showNotice)
   const collections = useKoofrCollections(authState === 'signedIn', collectionView ?? '')
   const activeMount = workspace.mounts.find((mount) => mount.id === workspace.activeMountId)
   const openSearch = useCallback(() => setSearchOpen(true), [])
 
   const sync = useSyncManager(authState, showNotice)
   const activeViewRef = useRef(activeView)
+  const fileToolsViewRef = useRef<FileToolId>('usage')
   useEffect(() => {
     activeViewRef.current = activeView
   }, [activeView])
   const notifyFileToolsScanComplete = useCallback(() => {
-    if (activeViewRef.current !== 'fileTools') {
+    if (activeViewRef.current !== 'fileTools' || fileToolsViewRef.current === 'rename') {
       showNotice('文件工具扫描已完成')
     }
   }, [showNotice])
@@ -226,6 +230,18 @@ function App() {
     onRemoteChange: workspace.refreshCurrent,
     onBackgroundScanComplete: notifyFileToolsScanComplete,
   })
+  useEffect(() => {
+    fileToolsViewRef.current = fileTools.view
+  }, [fileTools.view])
+
+  const fileToolsBadges = useMemo(() => (
+    fileTools.results
+      ? {
+          empty: fileTools.results.emptyFolders.length,
+          duplicates: fileTools.results.duplicates.length + fileTools.results.candidates.length,
+        }
+      : undefined
+  ), [fileTools.results])
 
   const openDownloadDestination = useCallback((
     files: DownloadTarget[],
@@ -821,6 +837,11 @@ function App() {
     void workspace.loadDirectory(mountId, targetPath)
   }, [workspace.loadDirectory])
 
+  const openLinkLocation = useCallback((mountId: string, path: string) => {
+    setActiveView('files')
+    void workspace.loadDirectory(mountId, path)
+  }, [workspace.loadDirectory])
+
   const restoreTrash = useCallback(async (items: TrashItem[]) => {
     if (items.length === 0) return
     setOperationBusy(true)
@@ -871,12 +892,48 @@ function App() {
   const selectNavigation = useCallback((view: NavView) => {
     setActiveView(view)
     if (view === 'files') {
-      if (workspace.activeMountId && workspace.path !== '/') {
-        void workspace.loadDirectory(workspace.activeMountId, '/')
+      if (workspace.activeMountId) {
+        void workspace.loadDirectory(workspace.activeMountId, workspace.path)
       }
       return
     }
   }, [workspace.activeMountId, workspace.loadDirectory, workspace.path])
+
+  const selectFileTool = useCallback((tool: FileToolId) => {
+    fileTools.setView(tool)
+    setActiveView('fileTools')
+  }, [fileTools.setView])
+
+  const openFavoriteFolder = useCallback((mountId: string, path: string) => {
+    setActiveView('files')
+    void workspace.loadDirectory(mountId, path)
+  }, [workspace.loadDirectory])
+
+  const pinCurrentFolder = useCallback(async () => {
+    if (!workspace.activeMountId) return
+    const folderName = workspace.path === '/'
+      ? activeMount?.name
+      : workspace.path.split('/').filter(Boolean).at(-1)
+    if (!folderName) return
+    const pinned = favoriteFolders.folders.some((folder) =>
+      folder.mountId === workspace.activeMountId && folder.path === workspace.path)
+    if (pinned) {
+      await favoriteFolders.remove(workspace.activeMountId, workspace.path)
+    } else {
+      await favoriteFolders.add(workspace.activeMountId, workspace.path, folderName)
+    }
+  }, [activeMount?.name, favoriteFolders, workspace.activeMountId, workspace.path])
+
+  const pinSelectedFolder = useCallback(async (file: RemoteFile) => {
+    if (!isDirectory(file)) return
+    const pinned = favoriteFolders.folders.some((folder) =>
+      folder.mountId === workspace.activeMountId && folder.path === file.path)
+    if (pinned) {
+      await favoriteFolders.remove(workspace.activeMountId, file.path)
+    } else {
+      await favoriteFolders.add(workspace.activeMountId, file.path, file.name)
+    }
+  }, [favoriteFolders, workspace.activeMountId])
 
   const openMountFromPlaces = useCallback((mountId: string) => {
     setActiveView('files')
@@ -910,7 +967,7 @@ function App() {
   useEffect(() => {
     if (authState !== 'signedIn') return
     const navigationShortcuts: readonly NavView[] = [
-      'files', 'recent', 'shared', 'trash', 'sync', 'vault', 'fileTools', 'places',
+      'files', 'recent', 'shared', 'trash', 'sync', 'vault', 'places', 'fileTools',
     ]
     // Registered on `document`: workspace handlers and these global ones share
     // the bubble phase, and the window-level fallbacks below run after them.
@@ -1063,12 +1120,22 @@ function App() {
           <AppSidebar
             activeView={activeView}
             onSelect={selectNavigation}
+            activeFileTool={fileTools.view}
+            onSelectFileTool={selectFileTool}
+            fileToolsBadges={fileToolsBadges}
+            favoriteFolders={favoriteFolders.folders}
+            activeFavoriteLocation={{
+              mountId: workspace.activeMountId,
+              path: workspace.path,
+            }}
+            onOpenFavoriteFolder={openFavoriteFolder}
+            onRemoveFavoriteFolder={(folder) => void favoriteFolders.remove(folder.mountId, folder.path)}
             transferVisible={transferVisible}
             activeTransferCount={activeTransferCount}
             onToggleTransfers={handleToggleTransfers}
             syncActiveCount={syncActiveCount}
             syncIssueCount={syncIssueCount}
-            fileToolsActive={fileTools.work === 'scan' || fileTools.work === 'verify'}
+            fileToolsActive={fileTools.work === 'scan' || fileTools.work === 'verify' || fileTools.batchRenameProgress !== null}
             mountCount={workspace.mounts.length}
             onSettingsClick={handleOpenSettings}
             onLogoutClick={logout}
@@ -1125,6 +1192,8 @@ function App() {
             <Suspense fallback={<main className="workspace" />}>
               <ShareLinksWorkspace
                 mounts={workspace.mounts}
+                onOpenLocation={openLinkLocation}
+                onNotice={showNotice}
                 headerTabs={
                   <WorkspaceTabs
                     ariaLabel="共享视图"
@@ -1187,6 +1256,12 @@ function App() {
               canGoBack={workspace.canGoBack}
               canGoForward={workspace.canGoForward}
               onHistory={workspace.goInHistory}
+              isCurrentFolderPinned={favoriteFolders.folders.some((folder) =>
+                folder.mountId === workspace.activeMountId && folder.path === workspace.path)}
+              onTogglePinCurrentFolder={() => void pinCurrentFolder()}
+              onTogglePinFolder={(file) => void pinSelectedFolder(file)}
+              isFolderPinned={(file) => favoriteFolders.folders.some((folder) =>
+                folder.mountId === workspace.activeMountId && folder.path === file.path)}
               clipboard={clipboard}
             />
           )}

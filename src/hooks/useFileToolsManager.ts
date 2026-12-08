@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { commandErrorMessage, isCommandErrorCode, koofr } from '../services/koofr'
 import type {
+  BatchRenameProgress,
+  BatchRenameReport,
+  BatchRenameRequestItem,
+  FileToolId,
   FileToolsEntry,
+  FileToolsInsightsPage,
+  FileToolsInsightsQuery,
   FileToolsMount,
   FileToolsProgress,
   FileToolsResults,
@@ -10,13 +16,12 @@ import type {
 import {
   onlineMountIds,
   summarizeResults,
-  type FileToolId,
   type FileToolsRemoval,
   type FileToolsSummary,
   type FileToolsWork,
 } from '../features/file-tools/fileToolsHelpers'
 
-export type FileToolsView = 'hub' | FileToolId
+export type FileToolsView = FileToolId
 
 export interface ActiveScanScopeDisplay {
   readonly mountId: string
@@ -26,7 +31,6 @@ export interface ActiveScanScopeDisplay {
 
 export interface FileToolsController {
   readonly view: FileToolsView
-  readonly preferredTool: FileToolId
   readonly mounts: readonly FileToolsMount[]
   readonly mountsLoading: boolean
   readonly sharedUnavailable: boolean
@@ -34,6 +38,8 @@ export interface FileToolsController {
   readonly onlyCurrentFolder: boolean
   readonly results: FileToolsResults | null
   readonly summary: FileToolsSummary | null
+  readonly scanGeneration: number
+  readonly staleAfterRename: boolean
   readonly breadcrumb: readonly FileToolsEntry[]
   readonly children: readonly FileToolsEntry[]
   readonly work: FileToolsWork | null
@@ -41,10 +47,10 @@ export interface FileToolsController {
   readonly activeScanScopes: readonly ActiveScanScopeDisplay[]
   readonly verifyingSize: number | null
   readonly progress: FileToolsProgress
+  readonly batchRenameProgress: BatchRenameProgress | null
   readonly notice: string
   readonly error: string
   readonly setView: (view: FileToolsView) => void
-  readonly setPreferredTool: (tool: FileToolId) => void
   readonly ensureMountsLoaded: () => void
   readonly refreshMounts: () => void
   readonly toggleMount: (mountId: string, checked: boolean) => void
@@ -53,32 +59,39 @@ export interface FileToolsController {
   readonly setOnlyCurrentFolder: (checked: boolean) => void
   readonly scan: (options: {
     readonly refresh: boolean
-    readonly targetTool?: FileToolId
     readonly currentMountId: string
     readonly currentPath: string
   }) => Promise<void>
   readonly cancelScan: () => void
   readonly browse: (next: readonly FileToolsEntry[]) => Promise<void>
+  readonly queryInsights: (query: FileToolsInsightsQuery) => Promise<FileToolsInsightsPage | null>
   readonly verify: (size: number) => Promise<void>
   readonly cancelVerification: () => void
   readonly remove: (removal: FileToolsRemoval) => Promise<void>
+  readonly executeBatchRename: (
+    mountId: string,
+    parentPath: string,
+    items: readonly BatchRenameRequestItem[],
+  ) => Promise<BatchRenameReport | null>
+  readonly cancelBatchRename: () => void
 }
 
 const INITIAL_PROGRESS: FileToolsProgress = { folders: 0, bytes: 0 }
 
 interface UseFileToolsManagerOptions {
   readonly authState: string
+  readonly initialTool?: FileToolId
   readonly onRemoteChange: () => void
   readonly onBackgroundScanComplete?: () => void
 }
 
 export function useFileToolsManager({
   authState,
+  initialTool = 'usage',
   onRemoteChange,
   onBackgroundScanComplete,
 }: UseFileToolsManagerOptions): FileToolsController {
-  const [view, setView] = useState<FileToolsView>('hub')
-  const [preferredTool, setPreferredTool] = useState<FileToolId>('usage')
+  const [view, setView] = useState<FileToolsView>(initialTool)
   const [mounts, setMounts] = useState<readonly FileToolsMount[]>([])
   const [mountsLoading, setMountsLoading] = useState(false)
   const [sharedUnavailable, setSharedUnavailable] = useState(false)
@@ -86,6 +99,8 @@ export function useFileToolsManager({
   const [onlyCurrentFolder, setOnlyCurrentFolder] = useState(false)
 
   const [results, setResults] = useState<FileToolsResults | null>(null)
+  const [scanGeneration, setScanGeneration] = useState(0)
+  const [staleAfterRename, setStaleAfterRename] = useState(false)
   const [breadcrumb, setBreadcrumb] = useState<readonly FileToolsEntry[]>([])
   const [children, setChildren] = useState<readonly FileToolsEntry[]>([])
 
@@ -94,6 +109,7 @@ export function useFileToolsManager({
   const [activeScanScopes, setActiveScanScopes] = useState<readonly ActiveScanScopeDisplay[]>([])
   const [verifyingSize, setVerifyingSize] = useState<number | null>(null)
   const [progress, setProgress] = useState<FileToolsProgress>(INITIAL_PROGRESS)
+  const [batchRenameProgress, setBatchRenameProgress] = useState<BatchRenameProgress | null>(null)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
@@ -102,6 +118,7 @@ export function useFileToolsManager({
   const mountRequestRef = useRef(0)
   const mountsLoadedRef = useRef(false)
   const hasInitializedSelectionRef = useRef(false)
+  const batchRenameOpRef = useRef<string | null>(null)
   const onRemoteChangeRef = useRef(onRemoteChange)
   const onBackgroundScanCompleteRef = useRef(onBackgroundScanComplete)
 
@@ -166,14 +183,19 @@ export function useFileToolsManager({
       void koofr.closeFileTools(runRef.current).catch(() => {})
       runRef.current = null
     }
-    setView('hub')
-    setPreferredTool('usage')
+    if (batchRenameOpRef.current) {
+      void koofr.cancelFileToolsBatchRename(batchRenameOpRef.current).catch(() => {})
+      batchRenameOpRef.current = null
+    }
+    setView(initialTool)
     setMounts([])
     setMountsLoading(false)
     setSharedUnavailable(false)
     setSelectedMounts([])
     setOnlyCurrentFolder(false)
     setResults(null)
+    setScanGeneration(0)
+    setStaleAfterRename(false)
     setBreadcrumb([])
     setChildren([])
     setWork(null)
@@ -181,16 +203,22 @@ export function useFileToolsManager({
     setActiveScanScopes([])
     setVerifyingSize(null)
     setProgress(INITIAL_PROGRESS)
+    setBatchRenameProgress(null)
     setNotice('')
     setError('')
-  }, [authState])
+  }, [authState, initialTool])
 
   useEffect(() => () => {
     sequenceRef.current += 1
     mountRequestRef.current += 1
+    mountsLoadedRef.current = false
     if (runRef.current) {
       void koofr.closeFileTools(runRef.current).catch(() => {})
       runRef.current = null
+    }
+    if (batchRenameOpRef.current) {
+      void koofr.cancelFileToolsBatchRename(batchRenameOpRef.current).catch(() => {})
+      batchRenameOpRef.current = null
     }
   }, [])
 
@@ -210,17 +238,14 @@ export function useFileToolsManager({
 
   const scan = useCallback(async ({
     refresh,
-    targetTool,
     currentMountId,
     currentPath,
   }: {
     readonly refresh: boolean
-    readonly targetTool?: FileToolId
     readonly currentMountId: string
     readonly currentPath: string
   }) => {
     const request = ++sequenceRef.current
-    const destinationTool = targetTool ?? (view === 'hub' ? preferredTool : view)
     const canScopeToFolder = currentPath !== '/'
       && selectedMounts.length === 1
       && selectedMounts[0] === currentMountId
@@ -238,6 +263,7 @@ export function useFileToolsManager({
     setError('')
     setNotice('')
     setResults(null)
+    setStaleAfterRename(false)
     setBreadcrumb([])
     setChildren([])
     setVerifyingSize(null)
@@ -260,8 +286,7 @@ export function useFileToolsManager({
       }, refresh)
       if (sequenceRef.current === request) {
         setResults(next)
-        setPreferredTool(destinationTool)
-        setView(destinationTool)
+        setScanGeneration((value) => value + 1)
         onBackgroundScanCompleteRef.current?.()
       }
     } catch (failure) {
@@ -271,14 +296,13 @@ export function useFileToolsManager({
           runRef.current = null
         }
         setError(commandErrorMessage(failure, '扫描失败。'))
-        setView('hub')
       }
     } finally {
       if (sequenceRef.current === request) {
         setWork(null)
       }
     }
-  }, [mounts, onlyCurrentFolder, preferredTool, selectedMounts, view])
+  }, [mounts, onlyCurrentFolder, selectedMounts])
 
   const cancelScan = useCallback(() => {
     sequenceRef.current += 1
@@ -289,7 +313,6 @@ export function useFileToolsManager({
     setWork(null)
     setVerifyingSize(null)
     setActiveScanScopes([])
-    setView('hub')
     setNotice('扫描已取消。')
   }, [])
 
@@ -313,6 +336,14 @@ export function useFileToolsManager({
     } finally {
       if (runRef.current === id) setWork(null)
     }
+  }, [])
+
+  const queryInsights = useCallback(async (query: FileToolsInsightsQuery): Promise<FileToolsInsightsPage | null> => {
+    const id = runRef.current
+    if (!id) return null
+    const page = await koofr.fileToolsInsightsFiles(id, query)
+    if (runRef.current !== id) return null
+    return page
   }, [])
 
   const verify = useCallback(async (size: number) => {
@@ -345,15 +376,18 @@ export function useFileToolsManager({
   const remove = useCallback(async (removal: FileToolsRemoval) => {
     const id = runRef.current
     if (!id) return
-    const { target, keep } = removal
+    const { target, keep, kind } = removal
     setWork('remove')
     setNotice('')
     setError('')
     try {
-      const next = await koofr.removeFileToolsEntry(id, target.id, keep?.id)
+      const next = kind === 'file'
+        ? await koofr.removeFileToolsFile(id, target.id)
+        : await koofr.removeFileToolsEntry(id, target.id, keep?.id)
       onRemoteChangeRef.current()
       if (runRef.current !== id) return
       setResults(next)
+      setScanGeneration((value) => value + 1)
       setBreadcrumb([])
       setChildren([])
       setNotice('已删除选中的项目。')
@@ -368,9 +402,67 @@ export function useFileToolsManager({
     }
   }, [])
 
+  const executeBatchRename = useCallback(async (
+    mountId: string,
+    parentPath: string,
+    items: readonly BatchRenameRequestItem[],
+  ): Promise<BatchRenameReport | null> => {
+    const operationId = crypto.randomUUID()
+    batchRenameOpRef.current = operationId
+    setNotice('')
+    setError('')
+    setBatchRenameProgress({ completed: 0, total: items.length })
+    try {
+      const report = await koofr.executeFileToolsBatchRename(
+        operationId,
+        mountId,
+        parentPath,
+        items,
+        (nextProgress) => {
+          if (batchRenameOpRef.current === operationId) {
+            setBatchRenameProgress(nextProgress)
+          }
+        },
+      )
+      if (batchRenameOpRef.current !== operationId) return null
+      if (report.renamed > 0 || report.failed > 0) {
+        onRemoteChangeRef.current()
+        if (runRef.current) {
+          setStaleAfterRename(true)
+        }
+      }
+      if (report.renamed > 0) {
+        setNotice(`已完成 ${report.renamed} 项批量重命名。`)
+      }
+      return report
+    } catch (failure) {
+      if (batchRenameOpRef.current === operationId) {
+        if (isCommandErrorCode(failure, 'cancelled')) {
+          setNotice('批量重命名已取消。')
+        } else {
+          setError(isCommandErrorCode(failure, 'conflict')
+            ? '目标名称与云端现有项目冲突，或目录内容已变化，请刷新后重试。'
+            : commandErrorMessage(failure, '批量重命名失败。'))
+        }
+      }
+      return null
+    } finally {
+      if (batchRenameOpRef.current === operationId) {
+        batchRenameOpRef.current = null
+        setBatchRenameProgress(null)
+      }
+    }
+  }, [])
+
+  const cancelBatchRename = useCallback(() => {
+    const opId = batchRenameOpRef.current
+    if (opId) {
+      void koofr.cancelFileToolsBatchRename(opId).catch(() => {})
+    }
+  }, [])
+
   return {
     view,
-    preferredTool,
     mounts,
     mountsLoading,
     sharedUnavailable,
@@ -378,6 +470,8 @@ export function useFileToolsManager({
     onlyCurrentFolder,
     results,
     summary,
+    scanGeneration,
+    staleAfterRename,
     breadcrumb,
     children,
     work,
@@ -385,10 +479,10 @@ export function useFileToolsManager({
     activeScanScopes,
     verifyingSize,
     progress,
+    batchRenameProgress,
     notice,
     error,
     setView,
-    setPreferredTool,
     ensureMountsLoaded,
     refreshMounts,
     toggleMount,
@@ -398,8 +492,11 @@ export function useFileToolsManager({
     scan,
     cancelScan,
     browse,
+    queryInsights,
     verify,
     cancelVerification,
     remove,
+    executeBatchRename,
+    cancelBatchRename,
   }
 }

@@ -145,6 +145,7 @@ src-tauri/src/
 ├── preview_decode.rs           TIFF 与静态 LibRaw 内存解码
 ├── credential_manager.rs       Windows 凭据封装
 ├── settings.rs                 settings.json 读写
+├── favorite_folders.rs         按账户隔离的侧栏收藏夹
 ├── work_directory.rs           工作目录定位与启动期迁移
 ├── metadata_cache.rs           内存 + 磁盘缓存
 ├── local_access.rs             一次性本地路径授权
@@ -459,9 +460,11 @@ Windows 按需同步作为预览模式与经典同步并存。`cloud_files.rs` �
 
 文件浏览：`list_mounts`, `list_files`, `begin_split_package_scan`, `scan_split_packages`, `cancel_split_package_scan`, `search_files`, `list_recent`, `list_shared`, `list_trash`。`search_files` 分页调用 Koofr 的 `/api/v2/search`，可限定到挂载点或其目录，结果包含挂载点与项目路径供预览、下载及定位。界面按文件类型、大小和修改日期筛选返回的元数据。
 
+收藏夹：`list_favorite_folders`, `add_favorite_folder`, `remove_favorite_folder`。命令只接受挂载 ID、规范远程路径与显示名，账户隔离键由 Rust 从当前会话解析。新增收藏前调用 `files/info` 确认目标为目录；更新通过原子文件替换持久化，同一存储的写操作串行执行。目录被移动或删除后，打开收藏会复用普通目录浏览的错误处理。
+
 文件操作：`create_folder`, `rename_entry`, `move_entry`, `copy_entry`, `delete_entry`, `restore_trash`, `empty_trash`, `open_downloaded_file`, `open_downloaded_folder`, `open_external_page`
 
-文件工具：`file_tools_mounts`, `begin_file_tools`, `scan_file_tools`, `file_tools_usage`, `verify_file_tools`, `cancel_file_tools_verification`, `remove_file_tools_entry`, `close_file_tools`。Rust 为每次扫描分配会话 ID，退出文件工具或切换账户时释放内存结果与取消令牌。目录请求在所有挂载间共享并发上限，范围 1–1024，默认 128，每次扫描开始时读取设置。普通扫描与文件浏览共用有时效的元数据缓存，强制扫描直接请求云端；磁盘缓存模式在扫描结束时集中保存。目录遍历按挂载独立统计，使用 Tauri Channel 报告目录数与核验字节数。内容核验须由用户针对候选组触发。清理只接受当前扫描中的项目，使用 Koofr 主存储条件删除；共享与外接位置提供查看及核验。已注册 Vault 目录跳过扫描，分卷与配套恢复文件不参与查重清理。
+文件工具：`file_tools_mounts`, `begin_file_tools`, `scan_file_tools`, `file_tools_usage`, `file_tools_insights_files`, `verify_file_tools`, `cancel_file_tools_verification`, `remove_file_tools_entry`, `remove_file_tools_file`, `close_file_tools`, `file_tools_rename_list`, `execute_file_tools_batch_rename`, `cancel_file_tools_batch_rename`。Rust 为每次扫描分配会话 ID，退出文件工具或切换账户时释放内存结果与取消令牌。目录请求在所有挂载间共享并发上限，范围 1–1024，默认 128，每次扫描开始时读取设置。普通扫描与文件浏览共用有时效的元数据缓存，强制扫描直接请求云端；磁盘缓存模式在扫描结束时集中保存。一次扫描直接产出空间占用、存储洞察（大文件排行、文件类型分布与长期未修改冷数据）、空目录与重复核查结果，`file_tools_insights_files` 仅读取内存扫描状态而不触发额外网络请求。内容核验须由用户针对候选组触发。清理只接受当前扫描中的项目，使用 Koofr 主存储条件删除；单文件清理（`remove_file_tools_file`）与查重删除严格隔离；共享与外接位置提供查看及核验。已注册 Vault 目录跳过扫描，分卷与配套恢复文件不参与查重清理。云端批量重命名直接读取目标目录并支持前缀/后缀、查找替换、正则与序号递增，提交前在 Rust 侧再次核验挂载、Vault 保护（含祖先目录）、分卷保护、实时修改时间与大小写不敏感命名冲突，并将交换循环与大小写变更分解为临时名分步移动。列表与提交使用相同的挂载范围，改名只保护保险箱本身、内部项目与实际移动会影响保险箱的祖先目录。交换失败或中途取消时按逆序恢复已确认的移动，未能恢复的项目会随报告给出待核对的云端路径。切换账户时先取消批次，等待在途移动与回滚结束再更换会话。
 
 本地路径授权：`select_upload_file`, `select_upload_items`, `discard_upload_selection`, `select_download_location`, `select_download_folder`, `select_download_directory`, `validate_download_directory`, `prepare_download_location`, `prepare_download_folder`, `prepare_split_download`。多选和原生拖放从 Rust 取得文件或目录授权。主窗口确认拖放目的地后，传输入口逐一消费授权。
 
@@ -469,7 +472,7 @@ Windows 按需同步作为预览模式与经典同步并存。`cloud_files.rs` �
 
 传输：`upload_file`, `upload_folder`, `upload_split_file`, `download_file`, `download_folder`, `download_split_package`, `cancel_transfer`, `pause_transfer`, `list_resumable_transfers`, `list_download_history`, `clear_finished_download_history`, `resume_transfer`, `discard_resumable_transfer`, `show_floating_context_menu`, `set_floating_window_compact`, `open_main_window_from_floating`, `set_taskbar_badge`。批量操作先在窗口队列中排队，再分批进入 Rust 传输管线以预留检查点容量。文件夹上传先校验目录树，再依次创建目录和上传文件，共用取消、并发和限速机制。中断时保留已经上传的内容。
 
-分享链接：`list_public_links`, `create_public_link`, `delete_public_link`
+分享链接：`list_public_links`, `create_public_link`, `delete_public_link`, `update_public_link_validity`, `update_public_link_password`
 
 Vault：`list_vaults`, `unlock_vault`, `lock_vault`, `list_vault_files`, `create_vault_folder`, `rename_vault_entry`, `relocate_vault_entry`, `delete_vault_entries`, `upload_vault_file`, `download_vault_file`, `create_vault`, `remove_vault`, `export_vault_rclone_config`, `import_vault_rclone_config`
 
@@ -491,13 +494,14 @@ Vault：`list_vaults`, `unlock_vault`, `lock_vault`, `list_vault_files`, `create
 
 ## 本地数据布局
 
-上述 JSON 文件（设置、传输检查点、下载历史、元数据缓存、工作目录定位记录）每次写入均使用独立的 `.<uuid>.tmp` 临时文件，`sync_all` 后一次性替换目标；同一存储的写入由互斥锁串行化。读取时若文件无法解析或版本未知，会被改名为 `<原名>.corrupt-<毫秒时间戳>` 保留，并在诊断日志记录 `state_file_quarantined`（仅含存储类别），随后以默认值继续。
+上述 JSON 文件（设置、传输检查点、下载历史、收藏夹、元数据缓存、工作目录定位记录）每次写入均使用独立的 `.<uuid>.tmp` 临时文件，`sync_all` 后一次性替换目标；同一存储的写入由互斥锁串行化。读取时若文件无法解析或版本未知，会被改名为 `<原名>.corrupt-<毫秒时间戳>` 保留，并在诊断日志记录 `state_file_quarantined`（仅含存储类别），随后以默认值继续。
 
 ```text
 <应用工作目录>\
 ├─ settings.json                # AppSettings（下载、缓存与日志策略等）
 ├─ transfer-checkpoints.json    # TransferCheckpointStore（可恢复任务）
 ├─ download-history.json        # 按账户隔离的下载历史、目标位置与限量速度采样
+├─ favorite-folders.json        # 按账户隔离的收藏夹（挂载点、远程路径、显示名）
 ├─ sync-state.sqlite3           # 同步组、占位符条目、设备标识、双边基线、问题与操作日志（WAL）
 ├─ cache/metadata-cache.json    # 磁盘缓存
 └─ logs/suitcase*.jsonl         # 诊断日志

@@ -47,6 +47,52 @@ describe('FileWorkspace', () => {
     lastSyncedAt: null, loading: false, error: '', ...defaultCallbacks,
   }
 
+  it('pins and unpins the current folder from the toolbar and blank-area menu', async () => {
+    const user = userEvent.setup()
+    const onTogglePinCurrentFolder = vi.fn()
+    const props = {
+      ...workspaceProps,
+      path: '/Reports',
+      onTogglePinCurrentFolder,
+      isCurrentFolderPinned: false,
+    }
+    const view = render(<FileWorkspace {...props} />)
+    await user.click(screen.getByRole('button', { name: '固定' }))
+    expect(onTogglePinCurrentFolder).toHaveBeenCalledOnce()
+
+    view.rerender(<FileWorkspace {...props} isCurrentFolderPinned />)
+    const unpin = screen.getByRole('button', { name: '已固定' })
+    expect(unpin.getAttribute('aria-pressed')).toBe('true')
+    await user.click(unpin)
+    expect(onTogglePinCurrentFolder).toHaveBeenCalledTimes(2)
+
+    fireEvent.contextMenu(screen.getByRole('grid'))
+    await user.click(screen.getByRole('menuitem', { name: '取消固定当前文件夹' }))
+    expect(onTogglePinCurrentFolder).toHaveBeenCalledTimes(3)
+  })
+
+  it('offers pinning only for a single selected folder', async () => {
+    const user = userEvent.setup()
+    const onTogglePinFolder = vi.fn()
+    const folder = { ...selectableFiles[0], name: 'Reports', path: '/Reports', entryType: 'dir' as const }
+    render(
+      <FileWorkspace
+        {...workspaceProps}
+        files={[folder]}
+        onTogglePinCurrentFolder={vi.fn()}
+        onTogglePinFolder={onTogglePinFolder}
+        isFolderPinned={(file) => file.path === folder.path}
+      />,
+    )
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Reports' }))
+    await user.click(screen.getByRole('menuitem', { name: '取消固定' }))
+    expect(onTogglePinFolder).toHaveBeenCalledWith(folder)
+
+    fireEvent.contextMenu(screen.getByRole('grid'))
+    expect(screen.queryByRole('menuitem', { name: '取消固定' })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: '固定当前文件夹到收藏夹' })).not.toBeNull()
+  })
+
   it('renders the original type immediately for the default package name and cancels on navigation', () => {
     const name = 'Video.mp4.parts'
     const folder = { ...selectableFiles[0], name, path: `/${name}`, entryType: 'dir' }

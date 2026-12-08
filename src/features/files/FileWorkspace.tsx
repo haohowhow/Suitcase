@@ -17,6 +17,8 @@ import {
   Info,
   Minus,
   Pencil,
+  Pin,
+  PinOff,
   RefreshCw,
   Search,
   Scissors,
@@ -72,6 +74,10 @@ interface FileWorkspaceProps {
   onMove: (files: RemoteFile[]) => void
   onCopy?: (files: RemoteFile[]) => void
   onDelete: (files: RemoteFile[]) => void
+  isCurrentFolderPinned?: boolean
+  onTogglePinCurrentFolder?: () => void
+  onTogglePinFolder?: (file: RemoteFile) => void
+  isFolderPinned?: (file: RemoteFile) => boolean
   onSearch?: () => void
   canGoBack?: boolean
   canGoForward?: boolean
@@ -118,6 +124,10 @@ export const FileWorkspace = memo(function FileWorkspace({
   onMove,
   onCopy,
   onDelete,
+  isCurrentFolderPinned = false,
+  onTogglePinCurrentFolder,
+  onTogglePinFolder,
+  isFolderPinned,
   onSearch,
   canGoBack,
   canGoForward,
@@ -362,6 +372,14 @@ export const FileWorkspace = memo(function FileWorkspace({
     const actions: FileMenuAction[] = []
     if (single && isDirectory(single)) {
       actions.push({ label: '打开', icon: <Folder size={15} />, run: () => onNavigate(single.path), shortcut: 'Enter' })
+      if (onTogglePinFolder && isFolderPinned) {
+        const pinned = isFolderPinned(single)
+        actions.push({
+          label: pinned ? '取消固定' : '固定到收藏夹',
+          icon: pinned ? <PinOff size={15} /> : <Pin size={15} />,
+          run: () => onTogglePinFolder(single),
+        })
+      }
     } else if (single && isPreviewableFile(single)) {
       actions.push({ label: '预览', icon: <Eye size={15} />, run: () => onPreview(single), shortcut: '空格', shortcutTranslatable: true })
     }
@@ -402,6 +420,13 @@ export const FileWorkspace = memo(function FileWorkspace({
       { label: '上传文件夹', icon: <FolderInput size={15} />, run: () => onUpload('folder'), disabled: !canModify, shortcut: 'Ctrl+Shift+U' },
       { label: '刷新当前文件夹', icon: <RefreshCw size={15} />, run: onRefresh, disabled: loading, shortcut: 'F5' },
     )
+    if (onTogglePinCurrentFolder && activeMountId) {
+      actions.push({
+        label: isCurrentFolderPinned ? '取消固定当前文件夹' : '固定当前文件夹到收藏夹',
+        icon: isCurrentFolderPinned ? <PinOff size={15} /> : <Pin size={15} />,
+        run: onTogglePinCurrentFolder,
+      })
+    }
     return actions
   }
   const crumbs = pathCrumbs(path)
@@ -472,6 +497,18 @@ export const FileWorkspace = memo(function FileWorkspace({
           <Search size={15} strokeWidth={1.8} /><span>搜索云端文件</span><kbd aria-hidden="true">Ctrl+K</kbd>
         </button>
         <div className="top-actions">
+          {onTogglePinCurrentFolder && activeMountId ? (
+            <button
+              className={`secondary-button${isCurrentFolderPinned ? ' secondary-button--active' : ''}`}
+              type="button"
+              title={isCurrentFolderPinned ? '取消固定当前文件夹' : '固定当前文件夹到收藏夹'}
+              aria-pressed={isCurrentFolderPinned}
+              onClick={onTogglePinCurrentFolder}
+            >
+              {isCurrentFolderPinned ? <PinOff size={15} strokeWidth={1.8} /> : <Pin size={15} strokeWidth={1.8} />}
+              {isCurrentFolderPinned ? '已固定' : '固定'}
+            </button>
+          ) : null}
           <UploadModeMenu disabled={!canModify} onSelect={onUpload} />
           <button
             className="secondary-button"

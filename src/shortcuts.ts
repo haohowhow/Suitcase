@@ -84,7 +84,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { id: 'settings', action: '设置', description: '打开或关闭设置', chords: [[k('Ctrl'), k(',')]] },
       { id: 'transfers', action: '传输面板', description: '显示或收起传输面板', chords: [[k('Ctrl'), k('J')]] },
       { id: 'refresh', action: '刷新', description: '刷新当前页面', chords: [[k('F5')], [k('Ctrl'), k('R')]], scope: '文件、最近、共享、回收站、同步、保险箱、存储位置' },
-      { id: 'switch-view', action: '切换视图', description: '1 我的文件、2 最近的文件、3 共享、4 回收站、5 同步、6 私人保险箱、7 文件工具、8 存储位置', chords: [[k('Ctrl'), k('1 – 8')]] },
+      { id: 'switch-view', action: '切换视图', description: '1 我的文件、2 最近的文件、3 共享、4 回收站、5 同步、6 私人保险箱、7 存储位置、8 文件工具', chords: [[k('Ctrl'), k('1 – 8')]] },
       { id: 'escape', action: '关闭 / 取消', description: '依次关闭弹窗、菜单、路径编辑、清除选择或收起传输面板', chords: [[k('Esc')]] },
     ],
   },

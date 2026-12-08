@@ -401,6 +401,8 @@ mod tests {
         .expect("write checkpoints");
         std::fs::write(default.join("download-history.json"), b"download history")
             .expect("write history");
+        std::fs::write(default.join("favorite-folders.json"), b"favorite folders")
+            .expect("write favorite folders");
         std::fs::write(default.join("cache").join("metadata-cache.json"), b"cache")
             .expect("write cache");
         std::fs::write(default.join("logs").join("suitcase.jsonl"), b"log").expect("write log");
@@ -423,6 +425,7 @@ mod tests {
         assert!(target.join("settings.json").is_file());
         assert!(target.join("transfer-checkpoints.json").is_file());
         assert!(target.join("download-history.json").is_file());
+        assert!(target.join("favorite-folders.json").is_file());
         assert!(target.join("cache").join("metadata-cache.json").is_file());
         assert!(target.join("logs").join("suitcase.jsonl").is_file());
         assert!(
