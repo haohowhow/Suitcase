@@ -32,6 +32,12 @@ export interface CommandError {
   diagnostic?: string
 }
 
+export interface FavoriteFolder {
+  readonly mountId: string
+  readonly path: string
+  readonly name: string
+}
+
 export interface KoofrSession {
   authenticated: boolean
   userId: string | null

@@ -20,3 +20,16 @@
 /src-tauri/gen/
 /src-tauri/target/
 *.tsbuildinfo
+# Added by code-review-graph
+.code-review-graph/
+# >>> code-review-graph install files >>>
+# Added by `code-review-graph install --gitignore`. `uninstall` removes this block.
+/.mcp.json
+/.windsurfrules
+/CODEBUDDY.md
+/QODER.md
+/opencode.jsonc
+# <<< code-review-graph install files <<<
+
+/.gemini/
+/.github/instructions/

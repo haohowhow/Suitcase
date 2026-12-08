@@ -22,6 +22,7 @@ import type {
   LocatedFile,
   LocalFileSelection,
   LoginBootstrap,
+  FavoriteFolder,
   RemoteFile,
   SplitPackageProbeUpdate,
   FolderSplitChoice,
@@ -433,6 +434,21 @@ export const koofr = {
 
   listFiles(mountId: string, path = '/', refresh = false) {
     return invoke<RemoteFile[]>('list_files', { mountId, path, refresh })
+  },
+
+  listFavoriteFolders() {
+    return invoke<{ folders: FavoriteFolder[] }>('list_favorite_folders')
+      .then((result) => result.folders)
+  },
+
+  addFavoriteFolder(mountId: string, path: string, name: string) {
+    return invoke<{ folders: FavoriteFolder[] }>('add_favorite_folder', { mountId, path, name })
+      .then((result) => result.folders)
+  },
+
+  removeFavoriteFolder(mountId: string, path: string) {
+    return invoke<{ folders: FavoriteFolder[] }>('remove_favorite_folder', { mountId, path })
+      .then((result) => result.folders)
   },
 
   listRecent(refresh = false) {

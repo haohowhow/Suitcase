@@ -27,6 +27,7 @@ import {
 import { readStoredTheme, storeTheme, type ThemeId } from './theme'
 import { useAppSettings } from './hooks/useAppSettings'
 import { useFileToolsManager } from './hooks/useFileToolsManager'
+import { useFavoriteFolders } from './hooks/useFavoriteFolders'
 import { useTransferManager } from './hooks/useTransferManager'
 import { useSyncManager } from './hooks/useSyncManager'
 import { useLatestRef } from './hooks/useLatestRef'
@@ -208,6 +209,7 @@ function App() {
           : null
 
   const workspace = useKoofrWorkspace(authState === 'signedIn')
+  const favoriteFolders = useFavoriteFolders(authState === 'signedIn', showNotice)
   const collections = useKoofrCollections(authState === 'signedIn', collectionView ?? '')
   const activeMount = workspace.mounts.find((mount) => mount.id === workspace.activeMountId)
   const openSearch = useCallback(() => setSearchOpen(true), [])
@@ -890,8 +892,8 @@ function App() {
   const selectNavigation = useCallback((view: NavView) => {
     setActiveView(view)
     if (view === 'files') {
-      if (workspace.activeMountId && workspace.path !== '/') {
-        void workspace.loadDirectory(workspace.activeMountId, '/')
+      if (workspace.activeMountId) {
+        void workspace.loadDirectory(workspace.activeMountId, workspace.path)
       }
       return
     }
@@ -901,6 +903,37 @@ function App() {
     fileTools.setView(tool)
     setActiveView('fileTools')
   }, [fileTools.setView])
+
+  const openFavoriteFolder = useCallback((mountId: string, path: string) => {
+    setActiveView('files')
+    void workspace.loadDirectory(mountId, path)
+  }, [workspace.loadDirectory])
+
+  const pinCurrentFolder = useCallback(async () => {
+    if (!workspace.activeMountId) return
+    const folderName = workspace.path === '/'
+      ? activeMount?.name
+      : workspace.path.split('/').filter(Boolean).at(-1)
+    if (!folderName) return
+    const pinned = favoriteFolders.folders.some((folder) =>
+      folder.mountId === workspace.activeMountId && folder.path === workspace.path)
+    if (pinned) {
+      await favoriteFolders.remove(workspace.activeMountId, workspace.path)
+    } else {
+      await favoriteFolders.add(workspace.activeMountId, workspace.path, folderName)
+    }
+  }, [activeMount?.name, favoriteFolders, workspace.activeMountId, workspace.path])
+
+  const pinSelectedFolder = useCallback(async (file: RemoteFile) => {
+    if (!isDirectory(file)) return
+    const pinned = favoriteFolders.folders.some((folder) =>
+      folder.mountId === workspace.activeMountId && folder.path === file.path)
+    if (pinned) {
+      await favoriteFolders.remove(workspace.activeMountId, file.path)
+    } else {
+      await favoriteFolders.add(workspace.activeMountId, file.path, file.name)
+    }
+  }, [favoriteFolders, workspace.activeMountId])
 
   const openMountFromPlaces = useCallback((mountId: string) => {
     setActiveView('files')
@@ -1090,6 +1123,13 @@ function App() {
             activeFileTool={fileTools.view}
             onSelectFileTool={selectFileTool}
             fileToolsBadges={fileToolsBadges}
+            favoriteFolders={favoriteFolders.folders}
+            activeFavoriteLocation={{
+              mountId: workspace.activeMountId,
+              path: workspace.path,
+            }}
+            onOpenFavoriteFolder={openFavoriteFolder}
+            onRemoveFavoriteFolder={(folder) => void favoriteFolders.remove(folder.mountId, folder.path)}
             transferVisible={transferVisible}
             activeTransferCount={activeTransferCount}
             onToggleTransfers={handleToggleTransfers}
@@ -1216,6 +1256,12 @@ function App() {
               canGoBack={workspace.canGoBack}
               canGoForward={workspace.canGoForward}
               onHistory={workspace.goInHistory}
+              isCurrentFolderPinned={favoriteFolders.folders.some((folder) =>
+                folder.mountId === workspace.activeMountId && folder.path === workspace.path)}
+              onTogglePinCurrentFolder={() => void pinCurrentFolder()}
+              onTogglePinFolder={(file) => void pinSelectedFolder(file)}
+              isFolderPinned={(file) => favoriteFolders.folders.some((folder) =>
+                folder.mountId === workspace.activeMountId && folder.path === file.path)}
               clipboard={clipboard}
             />
           )}

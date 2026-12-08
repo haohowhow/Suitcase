@@ -15,11 +15,13 @@ import {
   LockKeyhole,
   LogOut,
   PieChart,
+  PinOff,
   Settings,
   Share2,
   Trash2,
 } from 'lucide-react'
 import { memo, useState } from 'react'
+import type { FavoriteFolder } from '../types/backend'
 import type { FileToolId } from '../types/fileTools'
 import { formatStorageMegabytes } from '../utils/format'
 
@@ -57,6 +59,10 @@ interface AppSidebarProps {
   readonly activeFileTool?: FileToolId
   readonly onSelectFileTool?: (tool: FileToolId) => void
   readonly fileToolsBadges?: FileToolsSidebarBadges
+  readonly favoriteFolders?: readonly FavoriteFolder[]
+  readonly activeFavoriteLocation?: { readonly mountId: string; readonly path: string }
+  readonly onOpenFavoriteFolder?: (mountId: string, path: string) => void
+  readonly onRemoveFavoriteFolder?: (folder: FavoriteFolder) => void
   readonly transferVisible: boolean
   readonly activeTransferCount: number
   readonly onToggleTransfers: () => void
@@ -79,6 +85,10 @@ export const AppSidebar = memo(function AppSidebar({
   activeFileTool = 'usage',
   onSelectFileTool,
   fileToolsBadges,
+  favoriteFolders = [],
+  activeFavoriteLocation,
+  onOpenFavoriteFolder,
+  onRemoveFavoriteFolder,
   transferVisible,
   activeTransferCount,
   onToggleTransfers,
@@ -120,6 +130,47 @@ export const AppSidebar = memo(function AppSidebar({
               </button>
             ))}
           </nav>
+        </div>
+
+        <div className={`sidebar__section sidebar__section--favorites${favoriteFolders.length === 0 ? ' sidebar__section--empty' : ''}`}>
+          <p className="sidebar__section-label">收藏夹</p>
+          {favoriteFolders.length === 0 ? (
+            <p className="sidebar__favorites-empty">固定常用文件夹，以便快速访问</p>
+          ) : (
+            <nav className="sidebar__nav" aria-label="收藏夹导航">
+              {favoriteFolders.map((folder) => {
+                const active = activeView === 'files'
+                  && activeFavoriteLocation?.mountId === folder.mountId
+                  && activeFavoriteLocation.path === folder.path
+                return (
+                  <div className={`sidebar__favorite${active ? ' sidebar__favorite--active' : ''}`} key={`${folder.mountId}:${folder.path}`}>
+                    <button
+                      className={`nav-item nav-item--favorite${active ? ' nav-item--active' : ''}`}
+                      type="button"
+                      title={folder.path}
+                      onClick={() => onOpenFavoriteFolder?.(folder.mountId, folder.path)}
+                      aria-label={folder.name}
+                      aria-current={active ? 'page' : undefined}
+                    >
+                      <Folder size={15} strokeWidth={1.75} aria-hidden="true" />
+                      <span className="nav-item__label" translate="no">{folder.name}</span>
+                    </button>
+                    {onRemoveFavoriteFolder ? (
+                      <button
+                        className="sidebar__favorite-remove"
+                        type="button"
+                        aria-label={`取消固定 ${folder.name}`}
+                        title={folder.path}
+                        onClick={() => onRemoveFavoriteFolder(folder)}
+                      >
+                        <PinOff size={13} strokeWidth={1.8} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                )
+              })}
+            </nav>
+          )}
         </div>
 
         <div className="sidebar__section">

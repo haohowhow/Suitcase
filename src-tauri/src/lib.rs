@@ -7,6 +7,7 @@ mod crypto;
 mod desktop;
 mod download_history;
 mod error;
+mod favorite_folders;
 mod file_ops;
 mod file_tools;
 mod folder_commands;
@@ -33,6 +34,7 @@ mod work_directory;
 
 use credential_manager::CredentialManager;
 use download_history::DownloadHistoryStore;
+use favorite_folders::{FAVORITES_FILE_NAME, FavoriteFolderStore};
 use koofr_api::KoofrApi;
 use local_access::LocalAccessManager;
 use logging::{AppLogger, LogConfig};
@@ -49,6 +51,7 @@ pub struct AppState {
     local_access: LocalAccessManager,
     file_tools: file_tools::FileTools,
     download_history: DownloadHistoryStore,
+    favorite_folders: FavoriteFolderStore,
     transfers: TransferManager,
     folder_split_choices: folder_download::FolderSplitChoices,
     folder_scan_slots: tokio::sync::Semaphore,
@@ -201,11 +204,13 @@ pub fn run() {
                     .cleanup_expired(download_behavior.keep_failed_part_days, &transfers),
             )?;
             let sync = sync::SyncManager::load(data_dir.join("sync-state.sqlite3"))?;
+            let favorite_folders = FavoriteFolderStore::load(data_dir.join(FAVORITES_FILE_NAME));
             app.manage(AppState {
                 api: KoofrApi::production(logger.clone())?,
                 local_access: LocalAccessManager::default(),
                 file_tools: file_tools::FileTools::default(),
                 download_history,
+                favorite_folders,
                 transfers,
                 folder_split_choices: folder_download::FolderSplitChoices::default(),
                 folder_scan_slots: tokio::sync::Semaphore::new(3),
@@ -306,6 +311,9 @@ pub fn run() {
             split_download_commands::prepare_split_download,
             commands::list_mounts,
             commands::list_files,
+            favorite_folders::list_favorite_folders,
+            favorite_folders::add_favorite_folder,
+            favorite_folders::remove_favorite_folder,
             commands::list_recent,
             commands::search_files,
             commands::list_shared,

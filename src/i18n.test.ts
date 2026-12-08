@@ -104,6 +104,7 @@ describe('translateUiText', () => {
     )
     expect(translateUiText('预览 年报.pdf', 'en-US')).toBe('Preview 年报.pdf')
     expect(translateUiText('打开 年报.pdf 所在文件夹', 'en-US')).toBe('Show the folder containing 年报.pdf')
+    expect(translateUiText('取消固定 年报', 'en-US')).toBe('Unpin 年报')
     expect(translateUiText('筛选最近的文件', 'en-US')).toBe('Filter recent files')
     expect(translateUiText('1 天', 'en-US')).toBe('1 day')
     expect(translateUiText('30 天', 'en-US')).toBe('30 days')
