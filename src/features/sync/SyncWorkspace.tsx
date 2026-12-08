@@ -1,3 +1,4 @@
+import { SyncModePicker } from './SyncModePicker'
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -837,48 +838,7 @@ export function SyncWorkspace({ mounts, defaultMountId, defaultRemotePath, sync 
           <div className="sync-wizard">
             {createError ? <div className="notice notice--error" role="alert">{createError}</div> : null}
 
-            <div className="sync-wizard__step">
-              <span className="sync-wizard__label">1. 选择同步模式</span>
-              <div className="sync-mode-grid" role="radiogroup" aria-label="同步模式">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={syncMode === 'classic'}
-                  className={`sync-mode-card${syncMode === 'classic' ? ' sync-mode-card--selected' : ''}`}
-                  disabled={busy}
-                  onClick={() => setSyncMode('classic')}
-                >
-                  <span className="sync-mode-card__icon" aria-hidden="true">
-                    <FolderSync size={17} strokeWidth={1.85} />
-                  </span>
-                  <span className="sync-mode-card__copy">
-                    <strong>经典同步</strong>
-                    <small>完整保存文件到本机，断网也能随时打开。</small>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={syncMode === 'onDemand'}
-                  className={`sync-mode-card${syncMode === 'onDemand' ? ' sync-mode-card--selected' : ''}`}
-                  disabled={busy || nativeCapability?.supported === false}
-                  onClick={() => setSyncMode('onDemand')}
-                >
-                  <span className="sync-mode-card__icon" aria-hidden="true">
-                    <Cloud size={17} strokeWidth={1.85} />
-                  </span>
-                  <span className="sync-mode-card__copy">
-                    <strong>按需同步（预览）</strong>
-                    <small>在资源管理器中显示全部云端文件，打开时再下载。</small>
-                  </span>
-                </button>
-              </div>
-              {nativeCapability?.supported === false ? (
-                <p className="sync-wizard__hint sync-wizard__hint--warn">
-                  {nativeCapability.reason || '此 Windows 版本不支持按需同步。'}
-                </p>
-              ) : null}
-            </div>
+            <SyncModePicker syncMode={syncMode} nativeCapability={nativeCapability} busy={busy} onChange={setSyncMode} />
 
             <div className="sync-wizard__step">
               <span className="sync-wizard__label">2. 选择 Koofr 云端位置</span>

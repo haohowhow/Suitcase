@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { commandErrorMessage, isCommandErrorCode, koofr } from '../services/koofr'
+import { commandErrorMessage, isCommandErrorCode, koofr } from '../../services/koofr'
 import type {
   BatchRenameProgress,
   BatchRenameReport,
@@ -12,14 +12,14 @@ import type {
   FileToolsProgress,
   FileToolsResults,
   FileToolsScope,
-} from '../types/fileTools'
+} from '../../types/fileTools'
 import {
   onlineMountIds,
   summarizeResults,
   type FileToolsRemoval,
   type FileToolsSummary,
   type FileToolsWork,
-} from '../features/file-tools/fileToolsHelpers'
+} from './fileToolsHelpers'
 
 export type FileToolsView = FileToolId
 

@@ -10,10 +10,8 @@ import {
   Folder,
   FolderInput,
   FolderPlus,
-  KeyRound,
   LoaderCircle,
   Lock,
-  LockOpen,
   Pencil,
   RefreshCw,
   Search,
@@ -39,6 +37,7 @@ import { commandErrorMessage, isCommandErrorCode, koofr } from '../../services/k
 import type { KoofrMount, RemoteFile, VaultDirectory, VaultEntry, VaultSummary } from '../../types/backend'
 import type { VaultTransferSpec } from '../../types/vault'
 import { fileKindByName, formatBytes, formatModified } from '../../utils/format'
+import { VaultCard } from './VaultCard'
 import { VaultSafeKeyModal } from './VaultSafeKeyModal'
 import type { VaultSafeKeyPrompt } from './VaultSafeKeyModal'
 
@@ -696,80 +695,14 @@ export function VaultWorkspace({
             ) : (
               <div className="vault-list">
                 {vaults.map((vault) => (
-                  <article className="vault-card" key={vault.id}>
-                    <div className="vault-card__info">
-                      <span
-                        className={`vault-card__icon${vault.locked ? '' : ' vault-card__icon--unlocked'}`}
-                        aria-hidden="true"
-                      >
-                        {vault.locked ? (
-                          <Lock size={17} strokeWidth={1.85} />
-                        ) : (
-                          <LockOpen size={17} strokeWidth={1.85} />
-                        )}
-                      </span>
-                      <div className="vault-card__meta">
-                        <strong translate="no">{vault.name}</strong>
-                        <span
-                          className={`vault-status-pill${vault.locked ? '' : ' vault-status-pill--unlocked'}`}
-                        >
-                          {vault.locked
-                            ? '已锁定'
-                            : `已解锁 · ${Math.round(vault.autoLockSeconds / 60)} 分钟无操作后自动锁定`}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="vault-card__actions">
-                      {vault.locked ? (
-                        <button
-                          className="primary-button"
-                          type="button"
-                          disabled={busy}
-                          onClick={() => openKeyPrompt({ kind: 'unlock', vault })}
-                        >
-                          <KeyRound size={14} strokeWidth={1.8} />
-                          解锁
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            className="primary-button"
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void openDirectory(vault.id, 'root')}
-                          >
-                            <Folder size={14} strokeWidth={1.8} />
-                            打开
-                          </button>
-                          <button
-                            className="secondary-button"
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void lock(vault.id)}
-                          >
-                            <Lock size={14} strokeWidth={1.8} />
-                            锁定
-                          </button>
-                        </>
-                      )}
-                      <button
-                        className="secondary-button"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => openKeyPrompt({ kind: 'export', vault })}
-                      >
-                        导出配置
-                      </button>
-                      <button
-                        className="danger-button"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => openKeyPrompt({ kind: 'remove', vault })}
-                      >
-                        移除
-                      </button>
-                    </div>
-                  </article>
+                  <VaultCard
+                    key={vault.id}
+                    vault={vault}
+                    busy={busy}
+                    onKeyPrompt={(kind, target) => openKeyPrompt({ kind, vault: target })}
+                    onOpen={(id) => void openDirectory(id, 'root')}
+                    onLock={(id) => void lock(id)}
+                  />
                 ))}
               </div>
             )}

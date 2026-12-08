@@ -1,3 +1,5 @@
+use rusqlite::{OptionalExtension, params};
+
 use super::*;
 
 #[derive(Serialize)]

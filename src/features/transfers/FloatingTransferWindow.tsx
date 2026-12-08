@@ -13,7 +13,7 @@ import {
 import { BrandGlyph } from '../../components/BrandMark'
 import { koofr, type FloatingWindowAnchor } from '../../services/koofr'
 import { formatRate } from '../../utils/format'
-import type { FloatingTransferDirection, FloatingTransferSnapshot } from './floatingTransfer'
+import type { FloatingTransferDirection, FloatingTransferSnapshot } from '../../types/floatingTransfer'
 
 const INITIAL_SNAPSHOT: FloatingTransferSnapshot = {
   mode: 'idle', direction: null, percent: null, taskCount: 0, activityKind: 'none', syncPairCount: 0, syncIssueCount: 0,

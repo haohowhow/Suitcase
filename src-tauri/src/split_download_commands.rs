@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    commands::download_target,
+    commands::download_destination::download_target,
     error::{AppError, CommandError},
     file_ops::{MountId, RemoteName, RemotePath},
     koofr_api::{FileInfo, KoofrApi},

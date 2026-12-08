@@ -2,7 +2,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { StrictMode, useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { useFileToolsManager } from '../../hooks/useFileToolsManager'
+import { useFileToolsManager } from './useFileToolsManager'
 import type { KoofrMount } from '../../types/backend'
 import type {
   BatchRenameListing,

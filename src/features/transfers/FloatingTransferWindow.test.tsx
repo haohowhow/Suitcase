@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { FloatingTransferSnapshot } from './floatingTransfer'
+import type { FloatingTransferSnapshot } from '../../types/floatingTransfer'
 
 const mocks = vi.hoisted(() => ({
   listener: undefined as ((snapshot: FloatingTransferSnapshot) => void) | undefined,
