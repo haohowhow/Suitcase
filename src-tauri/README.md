@@ -6,12 +6,12 @@
 - `src/koofr_api/`：认证、挂载点、目录列表、创建文件夹、复制、移动、删除、内容请求与基础分享链接。
 - `src/link_commands.rs`：下载链接与接收文件链接的查询、创建、有效期与密码修改、撤销。
 - `src/transfer/`、`src/folder_download.rs`：流式上传与下载、单文件 Range 续传、通用二进制分卷续传、持久化恢复检查点、递归目录清单、进度事件、取消与下载临时内容清理。
-- `src/sync.rs`：按账户隔离的经典同步与按需同步；SQLite WAL 基线、占位符条目、问题与操作日志、本地监听、远端扫描、`.syncignore`、三方比较、条件上传与删除，以及回收站删除。
+- `src/sync.rs`、`src/sync/`：同步规划规则与 SQLite 存储分别位于 `planner.rs` 和 `store.rs`。同步管理器负责按账户隔离的经典同步与按需同步；SQLite WAL 基线、占位符条目、问题与操作日志、本地监听、远端扫描、`.syncignore`、三方比较、条件上传与删除，以及回收站删除。
 - `src/cloud_files.rs`：Windows CFAPI 能力检测、同步根注册与连接、占位符创建与更新、数据水合、固定状态、Provider 状态，以及校验身份后的解除注册。
 - `src/transfer/manager.rs`、`src/transfer/limiter.rs`：可动态升降的上传 / 下载闸门、排队取消，以及覆盖普通、分卷、文件夹、Vault 与恢复任务的共享 KiB/s token bucket。
 - `src/transfer/integrity.rs`：最终发布前的流式 MD5 校验；缺少远端 hash 时记为不可校验，hash 不一致时不发布最终文件。
 - `src/desktop.rs`、`src/autostart.rs`：官方 Tauri 托盘与 autostart 生命周期、活动传输退出确认、Windows 任务栏 overlay，以及置顶传输悬浮窗的位置恢复、可中断收展、原生右键菜单与主窗口唤起。
-- `src/commands.rs`、`src/vault_commands.rs`：暴露给 WebView 的窄接口；Vault 命令仅接收注册 ID 与短期不透明句柄。
+- `src/commands.rs`、`src/commands/`、`src/vault_commands.rs`：暴露给 WebView 的窄接口；Vault 命令仅接收注册 ID 与短期不透明句柄。
 - `src/stream_commands.rs`、`src/stream_session.rs`、`src/preview_decode.rs`：通用文件预览会话、受限 Range 代理、文本编码与 TIFF / RAW 内存解码。
 - `src/crypto/`、`src/vault_core/`：官方 `koofr/vault` 加密引擎边界、Vault 解锁会话、不透明路径句柄与自动锁定。
 - `src/credential_manager.rs`：用户选择保存密码时，将应用专用密码写入 Windows 凭据管理器（服务名 `Suitcase`，账号名为邮箱地址）。密码不会出现在普通配置文件中。
@@ -33,7 +33,7 @@
 - 下载不覆盖现有文件。单文件先写入由传输 ID 确定的 `.koofr-part-*` 临时文件。不含凭据的恢复元数据保存到当前 Windows 用户的应用数据目录，并按 Koofr 用户 ID 隔离账户（服务缺少该字段时回退为邮箱指纹）。网络中断、退出或暂停后，Rust 会重新核对远端大小、修改时间与可用哈希，然后发送 `Range` 请求，从已落盘偏移继续。若服务端忽略 Range，则安全截断分片并从头下载。文件夹下载仍使用临时目录，失败或取消时清理整个暂存树。Windows 非法名称会被安全替换，同级清理后重名会稳定追加序号；选择名称时还会避开未完成下载与待用授权的目标，最终发布使用不替换目标的移动，名称被占用时换用下一个序号，并将实际路径写入下载历史。
 - 返回给前端的错误仅包含稳定错误码与安全消息，不包含令牌、本地路径、远程路径或服务端响应正文。
 - 诊断日志涵盖请求和本地操作的阶段、耗时、字节数与脱敏错误。调试事件使用固定操作名和随机会话内的操作编号。各级别均排除凭据、邮箱、文件名、路径、请求参数及响应正文。
-- Vault Safe Key 仅由 Windows 原生凭据窗口交给 Rust，不经过 IPC。前端只能看到解密后的显示元数据与 UUID 句柄；密文路径、validator 与 rclone 配置均留在后端。默认在 60 分钟无操作后自动锁定，账户切换与退出会立即清空解锁状态。
+- Vault Safe Key 由应用内弹窗通过 IPC 提交，提交后清空输入。Rust 在命令入口使用 `Zeroizing`。前端只能看到解密后的显示元数据与 UUID 句柄；密文路径、validator 与 rclone 配置均留在后端。默认在 60 分钟无操作后自动锁定，账户切换与退出会立即清空解锁状态。
 - Vault 预览先用不透明句柄重新解析目标，明文仅保存在 `Zeroizing` 内存且不超过 50 MiB；锁定、自动锁定、关闭预览、切换账户或退出时立即清除。普通完整图片与 RAW 解码输入不超过 100 MiB，RAW 输出限制为 80 MP 并串行执行。
 
 会话令牌仅存于内存。用户勾选“保存密码”后，应用专用密码由 Windows 凭据管理器（服务名 `Suitcase`，账号名为邮箱地址）保护，下次启动时由 Rust 后端读取并重新认证。当前认证仅支持使用应用专用密码进行直接会话初始化。

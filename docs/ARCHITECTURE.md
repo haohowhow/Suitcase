@@ -124,7 +124,7 @@
 
 - `App.tsx` 负责全局状态协调（登录、弹窗、当前挂载点与目录等）；设置、传输与同步逻辑分别抽取到 `hooks/useAppSettings.ts`、`hooks/useTransferManager.ts`、`hooks/useSyncManager.ts`。技术栈为 React 19 + hooks，不使用 Redux / Zustand 等外部状态库。
 - `features/*/` 每个功能模块只导出 UI 组件与领域 hooks。跨模块通信通过 `App.tsx` 传递 props 或事件回调，禁止 feature 之间直接依赖。
-- 业务 Tauri 命令仅通过 `services/koofr.ts` 与 `services/publicLinks.ts` 的类型安全接口调用。当前 `components/TitleBar.tsx` 直接 import Tauri core / window API，仅用于执行原生窗口最小化、最大化与关闭；这是既有实现偏差，不能作为新增业务 IPC 绕过 services 的依据。
+- Tauri API 由 `services/koofr.ts` 和 `services/publicLinks.ts` 调用。文件命令的类型化封装位于 `services/fileCommands.ts`，由 `koofr.ts` 提供实际调用函数。
 - 错误处理：使用 `commandErrorMessage(error, fallback)` 获取安全消息，使用 `isCommandErrorCode(error, code)` 判断错误码。
 
 ### Rust 后端 `src-tauri/src/`
@@ -134,12 +134,12 @@ src-tauri/src/
 ├── main.rs                     入口，几乎为空
 ├── lib.rs                      Tauri Builder + AppState 初始化
 ├── error.rs                    AppError + 稳定错误码 + 安全消息
-├── commands.rs                 核心 Tauri 命令注册
+├── commands.rs / commands/     核心 Tauri 命令、认证、文件管理与下载目标授权
 ├── folder_commands.rs          文件夹下载命令
 ├── link_commands.rs            分享链接命令
 ├── split_commands.rs           分卷上传命令
 ├── transfer_commands.rs        传输列表/恢复/丢弃命令
-├── vault_commands.rs           Vault 注册、原生 Safe Key 与文件命令
+├── vault_commands.rs           Vault 注册、Safe Key 与文件命令
 ├── stream_commands.rs          通用文件预览、文本读取与 Vault 内存解密
 ├── stream_session.rs           预览会话 + URI scheme handler 工具
 ├── preview_decode.rs           TIFF 与静态 LibRaw 内存解码

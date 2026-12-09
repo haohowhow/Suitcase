@@ -1,6 +1,8 @@
 import { StrictMode, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
+import './components/keyboardShortcuts.css'
+import './skins.css'
 
 if (import.meta.env.DEV) {
   void import('react-grab')

@@ -231,5 +231,7 @@ describe('AppSidebar', () => {
     await user.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(screen.getByLabelText('文件工具正在扫描')).not.toBeNull()
+    expect(document.querySelector('.nav-glide-pill')).not.toBeNull()
+    expect(document.querySelector('.sidebar__section--collapsed .sidebar__collapsible')).not.toBeNull()
   })
 })

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { mergeSavedTransfers } from '../features/transfers/transferHistory'
 import { beginDownload } from '../features/transfers/beginDownload'
 import {
   shouldPromptForFloatingWindow,
-  summarizeFloatingTransfers,
 } from '../features/transfers/floatingTransfer'
 import {
   mergeTransferProgress,
@@ -14,17 +14,13 @@ import {
   koofr,
   showTransferNotification,
 } from '../services/koofr'
-import type { ThemeId } from '../theme'
 import type {
   AppSettings,
-  DownloadHistoryItem,
   FolderSplitChoice,
   FolderSplitOffer,
   LocalFileSelection,
-  ResumableTransfer,
   TransferProgress,
   TransferResult,
-  SyncPairSummary,
 } from '../types/backend'
 import type { DownloadTarget, SplitUploadSettings, TransferItem } from '../types/files'
 import type { VaultTransferSpec } from '../types/vault'
@@ -52,7 +48,7 @@ function splitDownloadCannotResume(error: unknown) {
     || isCommandErrorCode(error, 'split_file_integrity_error')
 }
 
-function isActiveTransfer(item: TransferItem) {
+export function isActiveTransfer(item: TransferItem) {
   return (
     item.state === 'queued' ||
     item.state === 'running' ||
@@ -63,7 +59,6 @@ function isActiveTransfer(item: TransferItem) {
 export function useTransferManager(
   authState: string,
   settings: AppSettings | null,
-  themeId: ThemeId,
   refreshCurrentDirectory: () => Promise<void>,
   refreshDirectoryIfCurrent: (mountId: string, path: string) => Promise<void>,
   showNotice: (message: string) => void,
@@ -73,11 +68,6 @@ export function useTransferManager(
     fallbackDirectory: string,
     errorMessage?: string,
   ) => void,
-  syncControl?: {
-    readonly pairs: readonly SyncPairSummary[]
-    readonly completionVersion?: number
-    readonly setPairPaused: (pairId: string, paused: boolean) => Promise<void>
-  },
 ) {
   const [transfers, setTransfersState] = useState<TransferItem[]>([])
   // The ref is the source of truth and the state mirrors it. Event handlers can
@@ -98,7 +88,6 @@ export function useTransferManager(
   const [folderSplitOffers, setFolderSplitOffers] = useState<PendingFolderSplitOffer[]>([])
   const [replyingToFolderSplit, setReplyingToFolderSplit] = useState(false)
   const settingsRef = useLatestRef(settings)
-  const syncControlRef = useLatestRef(syncControl)
   const pendingBatch = useRef(new Map<string, BatchTask>())
   const activeBatch = useRef(0)
   const accountGeneration = useRef(0)
@@ -107,7 +96,6 @@ export function useTransferManager(
   // observed twice, through the progress event and through the command result.
   const announcedCompletionsRef = useRef(new Set<string>())
 
-  const activeTransferCount = transfers.filter(isActiveTransfer).length
 
   const pumpBatch = useCallback(function pump() {
     if (admissionOnHold.current) return
@@ -159,14 +147,6 @@ export function useTransferManager(
     setTransferVisible(true)
     pumpBatch()
   }, [pumpBatch, setTransfers])
-
-  // Taskbar badge update
-  useEffect(() => {
-    if (!isTauriRuntime()) return
-    void koofr
-      .setTaskbarBadge(activeTransferCount, settings?.trayBadge ?? false)
-      .catch(() => {})
-  }, [activeTransferCount, settings?.trayBadge])
 
   const announceCompletion = useCallback(
     (transferId: string) => {
@@ -226,39 +206,6 @@ export function useTransferManager(
     }
   }, [announceCompletion, authState, setTransfers])
 
-  // Publish floating transfer snapshot
-  useEffect(() => {
-    if (!isTauriRuntime()) return
-    const summary = summarizeFloatingTransfers(transfers, syncControl?.pairs ?? [])
-    void koofr
-      .publishFloatingTransferSnapshot({
-        ...summary,
-        completionVersion: floatingCompletionVersion + (syncControl?.completionVersion ?? 0),
-        language: settings?.language ?? 'system',
-        reduceMotion: settings?.reduceMotion ?? false,
-        themeId,
-        compactEnabled: settings?.floatingWindowCompactEnabled ?? true,
-        clickToggleEnabled: settings?.floatingWindowClickToggleEnabled ?? true,
-        doubleClickOpenEnabled:
-          settings?.floatingWindowDoubleClickOpenEnabled ?? true,
-        resumablePausedCount: transfers.filter(
-          (item) => item.state === 'paused' && item.recoveryKind !== null,
-        ).length,
-      })
-      .catch(() => {})
-  }, [
-    floatingCompletionVersion,
-    syncControl?.completionVersion,
-    settings?.language,
-    settings?.reduceMotion,
-    settings?.floatingWindowCompactEnabled,
-    settings?.floatingWindowClickToggleEnabled,
-    settings?.floatingWindowDoubleClickOpenEnabled,
-    themeId,
-    transfers,
-    syncControl?.pairs,
-  ])
-
   // Restore history and checkpoints on sign in
   useEffect(() => {
     let active = true
@@ -279,76 +226,9 @@ export function useTransferManager(
       koofr.listDownloadHistory(),
       koofr.listResumableTransfers().catch(() => []),
     ])
-      .then(([history, checkpoints]: [DownloadHistoryItem[], ResumableTransfer[]]) => {
+      .then(([history, checkpoints]) => {
         if (!active) return
-        setTransfers((current) => {
-          const cachedById = new Map(current.map((item) => [item.id, item]))
-          const historyById = new Map(history.map((item) => [item.transferId, item]))
-          const cachedCheckpoints = new Map(
-            checkpoints.map((item) => [item.transferId, item]),
-          )
-          const restored: TransferItem[] = history
-            .filter((item) => !cachedById.has(item.transferId))
-            .map((item) => ({
-              id: item.transferId,
-              name: item.name,
-              direction: 'download' as const,
-              state: item.state,
-              bytesTransferred: item.bytesTransferred,
-              totalBytes: item.totalBytes,
-              localKind: item.localKind,
-              recoveryKind:
-                item.recoveryKind ??
-                cachedCheckpoints.get(item.transferId)?.recoveryKind ??
-                null,
-              sourceMountId: item.mountId,
-              sourceVault: item.remotePath.startsWith('vault:'),
-              remotePath: item.remotePath.startsWith('vault:') ? null : item.remotePath,
-              localPath: item.localPath,
-              startedAt:
-                cachedById.get(item.transferId)?.startedAt ?? item.startedAt,
-              finishedAt:
-                cachedById.get(item.transferId)?.finishedAt ?? item.finishedAt,
-              speedSamples:
-                cachedById.get(item.transferId)?.speedSamples ??
-                item.speedSamples,
-              splitProgress:
-                cachedCheckpoints.get(item.transferId)?.splitProgress ??
-                undefined,
-              integrityStatus: item.integrityStatus,
-            }))
-          const resumable: TransferItem[] = checkpoints.map((item) => {
-            const cached = cachedById.get(item.transferId)
-            const saved = historyById.get(item.transferId)
-            return {
-              id: item.transferId,
-              name: item.name,
-              direction: item.direction,
-              state: 'paused' as const,
-              bytesTransferred: item.bytesTransferred,
-              totalBytes: item.totalBytes,
-              localKind: cached?.localKind ?? 'file',
-              recoveryKind: item.recoveryKind,
-              sourceMountId: cached?.sourceMountId ?? saved?.mountId,
-              sourceMountName: cached?.sourceMountName,
-              sourceVault: cached?.sourceVault ?? saved?.remotePath.startsWith('vault:'),
-              remotePath: cached?.remotePath ?? (saved && !saved.remotePath.startsWith('vault:') ? saved.remotePath : null),
-              localPath: cached?.localPath ?? null,
-              startedAt: cached?.startedAt ?? null,
-              finishedAt: cached?.finishedAt ?? null,
-              speedSamples: cached?.speedSamples ?? [],
-              splitProgress: item.splitProgress,
-            }
-          })
-          const resumableIds = new Set(resumable.map((item) => item.id))
-          return [
-            ...resumable,
-            ...restored.filter((item) => !resumableIds.has(item.id)),
-            ...current,
-          ].sort(
-            (left, right) => (right.startedAt ?? 0) - (left.startedAt ?? 0),
-          )
-        })
+        setTransfers((current) => mergeSavedTransfers(current, history, checkpoints))
       })
       .catch((error) => {
         if (active)
@@ -655,77 +535,6 @@ export function useTransferManager(
     [announceCompletion, pumpBatch, refreshCurrentDirectory, setTransfers, showNotice],
   )
 
-  const toggleFloatingTransfers = useCallback(() => {
-    const currentTransfers = transfersRef.current
-    const sync = syncControlRef.current
-    const active = currentTransfers.filter(isActiveTransfer)
-    const activeSync = (sync?.pairs ?? []).filter((pair) =>
-      !pair.paused && (pair.status === 'initializing' || pair.status === 'scanning' || pair.status === 'syncing'),
-    )
-    if (active.length > 0 || activeSync.length > 0) {
-      // Only a transfer with a recovery path can be paused. A folder download
-      // has none; pausing it would leave an entry that can be neither resumed
-      // nor cleared.
-      const pausable = active.filter((item) => item.recoveryKind !== null)
-      void Promise.allSettled([
-        ...pausable.map((item) => pauseTransfer(item.id)),
-        ...(sync ? activeSync.map((pair) => sync.setPairPaused(pair.id, true)) : []),
-      ]).then((results) => {
-        if (results.some((result) => result.status === 'rejected')) {
-          setTransferVisible(true)
-          showNotice('部分传输无法暂停，请在传输面板中查看。')
-        } else if (pausable.length !== active.length) {
-          setTransferVisible(true)
-          showNotice(
-            pausable.length === 0 && activeSync.length === 0
-              ? '文件夹传输可在传输面板中取消。'
-              : '其余任务已暂停，文件夹传输仍在继续。',
-          )
-        }
-      })
-      return
-    }
-
-    const paused = currentTransfers.filter((item) => item.state === 'paused')
-    const resumable = paused.filter((item) => item.recoveryKind !== null)
-    const pausedSync = sync?.pairs.filter((pair) => pair.paused || pair.status === 'paused') ?? []
-    if (resumable.length === 0 && pausedSync.length === 0) {
-      if (paused.length > 0) {
-        setTransferVisible(true)
-        showNotice('这些暂停任务需要在传输面板中处理。')
-      }
-      return
-    }
-    for (const item of resumable) void resumeTransfer(item.id, false)
-    if (sync) {
-      for (const pair of pausedSync) {
-        void sync.setPairPaused(pair.id, false).catch(() => showNotice('部分同步无法继续，请在“同步”页面中查看。'))
-      }
-    }
-    if (resumable.length !== paused.length || pausedSync.length > 0) {
-      setTransferVisible(true)
-      showNotice('已继续可恢复任务；其余任务需要在传输面板中处理。')
-    }
-  }, [pauseTransfer, resumeTransfer, showNotice, syncControlRef])
-
-  useEffect(() => {
-    if (!isTauriRuntime()) return
-    let disposed = false
-    let unlisten: (() => void) | undefined
-    void koofr
-      .onFloatingTransferAction((action) => {
-        if (!disposed && action === 'toggle') toggleFloatingTransfers()
-      })
-      .then((stopListening) => {
-        if (disposed) stopListening()
-        else unlisten = stopListening
-      })
-    return () => {
-      disposed = true
-      unlisten?.()
-    }
-  }, [toggleFloatingTransfers])
-
   const discardResumableTransfer = useCallback(
     async (transferId: string) => {
       if (pendingBatch.current.has(transferId)) {
@@ -979,8 +788,11 @@ export function useTransferManager(
     }))
   }, [enqueueBatch, startSelectedUpload])
 
+  const getTransfers = useCallback(() => transfersRef.current, [])
+
   return {
     transfers,
+    getTransfers,
     setTransfers,
     transferVisible,
     setTransferVisible,
@@ -999,7 +811,6 @@ export function useTransferManager(
     cancelTransfer,
     pauseTransfer,
     resumeTransfer,
-    toggleFloatingTransfers,
     discardResumableTransfer,
     clearFinishedTransfers,
     openDownloadedFile,

@@ -1,3 +1,4 @@
+import { AboutSettings } from './AboutSettings'
 import {
   AppWindow,
   Ban,
@@ -22,7 +23,9 @@ import {
 } from 'lucide-react'
 import { memo, useEffect, useMemo, useState, type ComponentType } from 'react'
 import { KeyboardShortcutsContent } from '../../components/KeyboardShortcuts'
-import { themes, type ThemeId } from '../../theme'
+import { SkinPreviewPicker } from '../../components/SkinPreviewPicker'
+import { useGlidingIndicator } from '../../hooks/useGlidingIndicator'
+import { themes, type SkinId, type ThemeId } from '../../theme'
 import type {
   AppSettings,
   AppVersionInfo,
@@ -65,6 +68,8 @@ interface SettingsPanelProps {
   // New optional handlers (fall back to no-op when omitted, e.g. in unit tests).
   readonly themeId?: ThemeId
   readonly onThemeChange?: (theme: ThemeId) => void
+  readonly skinId?: SkinId
+  readonly onSkinChange?: (skin: SkinId) => void
   readonly onAppearanceChange?: (next: {
     language: InterfaceLanguage
     reduceMotion: boolean
@@ -193,6 +198,8 @@ export const SettingsPanel = memo(function SettingsPanel(props: SettingsPanelPro
     onForgetLogin,
     themeId,
     onThemeChange,
+    skinId,
+    onSkinChange,
     onAppearanceChange,
     onGeneralChange,
     onTransferAdvancedChange,
@@ -208,6 +215,8 @@ export const SettingsPanel = memo(function SettingsPanel(props: SettingsPanelPro
   } = props
 
   const [activeSection, setActiveSection] = useState<SectionId>('general')
+  const { containerRef: settingsNavRef, indicatorRef: settingsNavPillRef } =
+    useGlidingIndicator<HTMLElement>('.settings-nav__item--selected', activeSection)
   const [downloadDirectory, setDownloadDirectory] = useState(settings?.downloadDirectory ?? '')
   const [workDirectory, setWorkDirectory] = useState(
     settings?.pendingWorkDirectory ?? settings?.workDirectory ?? '',
@@ -434,7 +443,8 @@ export const SettingsPanel = memo(function SettingsPanel(props: SettingsPanelPro
 
   return (
     <div className="settings-panel settings-panel--nav">
-      <nav className="settings-nav" role="tablist" aria-label="设置分组">
+      <nav ref={settingsNavRef} className="settings-nav" role="tablist" aria-label="设置分组">
+        <span ref={settingsNavPillRef} className="settings-nav__pill" aria-hidden="true" />
         {SECTIONS.map((section) => {
           const Icon = section.icon
           const selected = section.id === activeSection
@@ -464,6 +474,16 @@ export const SettingsPanel = memo(function SettingsPanel(props: SettingsPanelPro
                 <p>自定义界面配色、语言、显示密度与动画效果。</p>
               </div>
             </header>
+
+            {skinId && onSkinChange ? (
+              <div className="settings-skin-block">
+                <div className="settings-skin-block__head">
+                  <strong>界面皮肤</strong>
+                  <small>切换素雅经典或琉璃光影风格，立即生效</small>
+                </div>
+                <SkinPreviewPicker value={skinId} onChange={onSkinChange} compact />
+              </div>
+            ) : null}
 
             {themeId && onThemeChange ? (
               <div className="settings-row">
@@ -544,6 +564,12 @@ export const SettingsPanel = memo(function SettingsPanel(props: SettingsPanelPro
                 <span aria-hidden="true" />
               </button>
             </div>
+
+            {skinId === 'aurora' && settings.reduceMotion ? (
+              <p className="settings-note">
+                已开启「减少动效」，琉璃光影皮肤的滑动指示与微光动效将自动保持静止。
+              </p>
+            ) : null}
           </section>
         ) : null}
 
@@ -1495,47 +1521,7 @@ export const SettingsPanel = memo(function SettingsPanel(props: SettingsPanelPro
         ) : null}
 
         {activeSection === 'about' ? (
-          <section className="settings-section">
-            <header className="settings-section__heading">
-              <Info aria-hidden="true" />
-              <div>
-                <h3>关于 Suitcase</h3>
-                <p>版本信息与项目链接。Suitcase 是非官方第三方客户端，与 Koofr d.o.o. 无关联。</p>
-              </div>
-            </header>
-            {versionInfo ? (
-              <div className="settings-about">
-                <p>
-                  <strong>版本</strong>
-                  <span>{versionInfo.version}</span>
-                </p>
-                <p>
-                  <strong>许可证</strong>
-                  <span>{versionInfo.license}</span>
-                </p>
-                <p>
-                  <strong>项目主页</strong>
-                  <button type="button" onClick={() => onOpenExternalPage?.('homepage')}>
-                    {versionInfo.homepageUrl}
-                  </button>
-                </p>
-                <p>
-                  <strong>发布页</strong>
-                  <button type="button" onClick={() => onOpenExternalPage?.('releases')}>
-                    {versionInfo.releasesUrl}
-                  </button>
-                </p>
-                <p>
-                  <strong>反馈问题</strong>
-                  <button type="button" onClick={() => onOpenExternalPage?.('issues')}>
-                    {versionInfo.issuesUrl}
-                  </button>
-                </p>
-              </div>
-            ) : (
-              <p className="settings-note">版本信息暂不可用。</p>
-            )}
-          </section>
+          <AboutSettings versionInfo={versionInfo} onOpenExternalPage={onOpenExternalPage} />
         ) : null}
 
         {error ? (

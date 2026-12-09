@@ -188,7 +188,7 @@ describe('FileWorkspace', () => {
       await user.click(restore)
       expect(onDownload).toHaveBeenLastCalledWith({ ...folder, splitRestore })
 
-      await user.click(packageName)
+      await user.click(screen.getByRole('checkbox', { name: `选择 ${folder.name}` }))
       const toolbar = screen.getByRole('group', { name: '所选文件操作' })
       await user.click(within(toolbar).getByRole('button', { name: '下载并还原为原文件' }))
       expect(onDownload).toHaveBeenLastCalledWith({ ...folder, splitRestore })
@@ -340,6 +340,37 @@ describe('FileWorkspace', () => {
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Photos' }), { clientX: 20, clientY: 30 })
     await user.click(screen.getByRole('menuitem', { name: '下载' }))
     expect(onDownload.mock.calls).toEqual([[files], [files]])
+  })
+
+  it('positions the context menu outside the frosted workspace and clamps it to the viewport', async () => {
+    const user = userEvent.setup()
+    render(
+      <div className="app-shell" data-skin="aurora">
+        <div className="app-body"><FileWorkspace {...workspaceProps} /></div>
+      </div>,
+    )
+
+    const workspace = screen.getByRole('main')
+    const fileName = screen.getByRole('button', { name: 'a.txt' })
+    fileName.focus()
+    const menuBounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 232, 320))
+    try {
+      fireEvent.contextMenu(fileName, { clientX: window.innerWidth - 1, clientY: window.innerHeight - 1 })
+      const menu = screen.getByRole('menu')
+      expect(menu.parentElement).toBe(workspace.parentElement)
+      expect(menu.style.left).toBe(`${window.innerWidth - 232 - 4}px`)
+      expect(menu.style.top).toBe(`${window.innerHeight - 320 - 4}px`)
+    } finally {
+      menuBounds.mockRestore()
+    }
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(fileName)
+
+    await user.keyboard('{Shift>}{F10}{/Shift}')
+    expect(screen.getByRole('menu').parentElement).toBe(workspace.parentElement)
   })
 
   it('routes file shortcuts, mouse history and typed paths from the workspace', async () => {
@@ -536,7 +567,7 @@ describe('FileWorkspace', () => {
     expect(screen.getByRole('button', { name: '下载 report.pdf' })).not.toBeNull()
   })
 
-  it('selects folders on single click and opens them with Enter or double click', async () => {
+  it('opens folder names on single click or Enter and supports modified clicks for selection', async () => {
     const user = userEvent.setup()
     const folder: RemoteFile = {
       name: 'Docs',
@@ -587,13 +618,18 @@ describe('FileWorkspace', () => {
     await user.click(screen.getByRole('button', { name: '复制' }))
     expect(onCopy).toHaveBeenCalledWith([folder])
 
-    await user.click(screen.getByRole('button', { name: 'Docs' }))
+    const folderName = screen.getByRole('button', { name: 'Docs' })
+    await user.click(screen.getByRole('button', { name: '清除选择' }))
+    await user.keyboard('{Control>}')
+    await user.click(folderName)
+    await user.keyboard('{/Control}')
     expect(onNavigate).not.toHaveBeenCalled()
     expect(screen.getByRole('checkbox', { name: '取消选择 Docs' }).getAttribute('aria-checked')).toBe('true')
+    await user.click(folderName)
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith('/Docs')
     await user.keyboard('{Enter}')
-    await user.dblClick(screen.getByRole('button', { name: 'Docs' }))
     expect(onNavigate).toHaveBeenCalledTimes(2)
-    expect(onNavigate).toHaveBeenCalledWith('/Docs')
+    expect(onNavigate).toHaveBeenLastCalledWith('/Docs')
 
     await user.click(screen.getByRole('button', { name: '大小' }))
     const rows = screen.getAllByRole('row').slice(1)

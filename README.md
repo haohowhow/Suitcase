@@ -102,7 +102,7 @@ Suitcase 是一个第三方、Windows 优先、面向原生文件管理器体验
 
 - **Koofr Vault（端到端加密）**
   - 支持创建、导入、导出、解锁、锁定与移除 Vault 注册，并可解密浏览、新建文件夹、重命名、移动、复制和删除。
-  - Safe Key 仅在 Windows 原生凭据窗口中输入并保留在 Rust 内存；WebView 只接收解密后的显示元数据与短期不透明句柄。
+  - Safe Key 由应用内弹窗提交给 Rust，提交后即清空输入。解锁后，界面使用短期不透明句柄执行文件操作。
   - 文件名使用 AES-EME，内容使用 rclone crypt 的 `RCLONE\0\0` + XSalsa20-Poly1305 分块格式，密钥由兼容 rclone 默认参数的 scrypt 派生。
   - 加密上传支持整文件安全重试；加密下载先按密文字节 Range 续传，完成认证与解密后再原子写入最终明文文件。
   - 支持导入 / 导出 rclone crypt 配置。导出的配置包含可恢复 Safe Key 的混淆值，须按敏感凭据保管。
@@ -175,7 +175,7 @@ npm run dev
 ```powershell
 npm run check                # 完整质量检查：lint + 测试 + Rust fmt/clippy
 npm run build:desktop        # 生成 src-tauri/target/release/suitcase.exe
-npm run build:installer      # 显式生成 NSIS 安装包
+npm run build:portable       # 打包 Windows x64 便携 ZIP 和 SHA256SUMS
 ```
 
 详细说明与常见问题见 [BUILDING.md](docs/BUILDING.md)。
@@ -189,7 +189,7 @@ npm run build:installer      # 显式生成 NSIS 安装包
 | `npm run dev:desktop` | 启动完整的 Tauri 桌面开发环境 |
 | `npm run build` | 类型检查并生成 `dist/` 前端资源 |
 | `npm run build:desktop` | 构建 Windows 发布版 exe（不生成安装包） |
-| `npm run build:installer` | 显式构建 NSIS 安装包（发布流程使用） |
+| `npm run build:portable` | 构建 Windows x64 便携包及校验文件 |
 | `npm run verify:quick` | 快速验证：lint + 拆分上传测试 + 前端构建 |
 | `npm run check` | 完整验证：lint + 测试 + 前端构建 + Rust fmt + clippy + Rust 测试 |
 | `npm run clean` | 清理构建产物，保留 `node_modules/` |
@@ -217,7 +217,7 @@ npm run build:installer      # 显式生成 NSIS 安装包
 ┌──────────────────────────────────────────────┐
 │ React + TypeScript UI (src/)                 │
 │ - 只调用受限的 Tauri 命令                    │
-│ - 不接触密码、令牌、Vault Safe Key           │
+│ - 密码和 Safe Key 仅用于提交，令牌留在 Rust           │
 └──────────────┬───────────────────────────────┘
                │ typed Tauri commands + events
                ▼
@@ -236,7 +236,7 @@ npm run build:installer      # 显式生成 NSIS 安装包
 关键规则：
 
 - **凭据不越出 Rust 边界**：会话令牌仅存于内存；应用专用密码可选择存入 Windows 凭据管理器。
-- **Safe Key 不越出 Rust 边界**：由 Windows 原生凭据窗口直接交给 Rust，不经过 Tauri IPC、React 状态、日志或磁盘检查点。
+- **Safe Key 仅用于 Vault 操作**。应用内弹窗通过 Tauri IPC 提交后清空输入，Rust 在命令入口使用 `Zeroizing`。Safe Key 不写入日志或磁盘检查点。
 - **路径必须规范**：远程路径拒绝 `.`、`..`、NUL 及超长段；本地下载目录必须为绝对路径、已存在且不是符号链接。
 - **不覆盖现有文件**：下载先写入 `.koofr-part-*` 临时文件；选择名称时避开已有文件与其他未完成下载的目标，发布到最终位置时也不会替换已有文件，名称被占用时自动追加序号。
 - **错误消息不泄露路径、令牌或响应正文**，仅返回稳定错误码与安全消息。

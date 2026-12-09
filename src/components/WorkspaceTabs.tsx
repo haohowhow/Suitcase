@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import { useGlidingIndicator } from '../hooks/useGlidingIndicator'
 
 export interface WorkspaceTabItem<T extends string = string> {
   readonly id: T
@@ -19,8 +20,14 @@ function WorkspaceTabsInner<T extends string>({
   activeId,
   onChange,
 }: WorkspaceTabsProps<T>) {
+  const { containerRef, indicatorRef } = useGlidingIndicator<HTMLDivElement>(
+    '.workspace-tabs__item--active',
+    `${activeId}:${items.length}`,
+  )
+
   return (
-    <div className="workspace-tabs" role="tablist" aria-label={ariaLabel}>
+    <div ref={containerRef} className="workspace-tabs" role="tablist" aria-label={ariaLabel}>
+      <span ref={indicatorRef} className="workspace-tabs__pill" aria-hidden="true" />
       {items.map((item) => {
         const active = item.id === activeId
         return (

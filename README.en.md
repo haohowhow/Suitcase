@@ -101,7 +101,7 @@ Suitcase is an unaffiliated, Windows-first alternative client built around a nat
 
 - **Koofr Vault (end-to-end encryption)**
   - Create, import, export, unlock, lock, and remove Vault registrations; browse decrypted metadata and create, rename, move, copy, or delete encrypted entries.
-  - The Safe Key is entered only in a native Windows credential prompt and remains in Rust memory. The WebView receives decrypted display metadata and short-lived opaque handles only.
+  - The app submits the Safe Key to Rust and clears the input. Once unlocked, the workspace uses short-lived opaque handles for file operations.
   - AES-EME file names, rclone's `RCLONE\0\0` plus chunked XSalsa20-Poly1305 content format, and scrypt parameters compatible with rclone defaults.
   - Encrypted uploads support safe whole-file retries. Encrypted downloads resume ciphertext over HTTP Range and publish the plaintext only after complete authentication and decryption.
   - Import and export of rclone crypt configurations. Exported configurations contain an obscured but recoverable Safe Key and must be treated as credentials.
@@ -174,7 +174,7 @@ Release builds:
 ```powershell
 npm run check                # full quality gate: lint + tests + Rust fmt/clippy
 npm run build:desktop        # produces src-tauri/target/release/suitcase.exe
-npm run build:installer      # builds the NSIS installer explicitly
+npm run build:portable       # builds the Windows x64 portable ZIP and SHA256SUMS
 ```
 
 See [BUILDING.md](docs/BUILDING.md) for the complete walkthrough and troubleshooting.
@@ -188,7 +188,7 @@ See [BUILDING.md](docs/BUILDING.md) for the complete walkthrough and troubleshoo
 | `npm run dev:desktop` | Start the full Tauri desktop development environment |
 | `npm run build` | Type-check and emit the `dist/` frontend bundle |
 | `npm run build:desktop` | Build the Windows release executable without an installer |
-| `npm run build:installer` | Build the NSIS installer explicitly (release workflow) |
+| `npm run build:portable` | Build the Windows x64 portable ZIP and checksum file |
 | `npm run verify:quick` | Quick gate: lint, split-upload tests, and frontend build |
 | `npm run check` | Full gate: lint, tests, frontend build, Rust fmt, clippy, and Rust tests |
 | `npm run clean` | Remove build artifacts and keep `node_modules/` |
@@ -216,7 +216,7 @@ An interactive, searchable shortcuts guide is built into the app (press `Ctrl+/`
 ┌──────────────────────────────────────────────┐
 │ React + TypeScript UI (src/)                 │
 │ - calls only narrowly scoped Tauri commands  │
-│ - never handles passwords, tokens, Safe Keys │
+│ - submits passwords and Safe Keys; tokens stay in Rust │
 └──────────────┬───────────────────────────────┘
                │ typed Tauri commands + events
                ▼
@@ -235,7 +235,7 @@ An interactive, searchable shortcuts guide is built into the app (press `Ctrl+/`
 Key rules:
 
 - **Credentials never cross the Rust boundary.** Session tokens live in memory only; the optional app-specific password is stored in the Windows Credential Manager.
-- **Safe Keys never cross the Rust boundary.** A native Windows credential prompt passes them directly to Rust, never through Tauri IPC, React state, logs, or checkpoints.
+- **Safe Keys are used for Vault operations.** The dialog submits the key over Tauri IPC and clears the input. Rust wraps it in `Zeroizing` at the command boundary. Logs and checkpoints omit the key.
 - **Paths are validated.** Remote paths reject `.`, `..`, NUL, and overlong segments. Download parents must be absolute, existing, non-symlink directories.
 - **Existing files are never overwritten.** Downloads are staged in `.koofr-part-*` files. Name selection skips existing files and the targets of other unfinished downloads, and publishing never replaces an existing file; a taken name receives a numbered suffix.
 - **Error messages expose nothing** beyond a stable error code and a safe message; they contain no paths, tokens, or response bodies.

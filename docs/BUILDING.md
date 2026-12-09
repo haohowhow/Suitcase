@@ -94,7 +94,7 @@ npm run dev:desktop
 | 桌面：Rust 断点调试 | 先执行 `npm run tauri -- build --debug --no-bundle`，再通过 Microsoft C/C++ 调试器启动 Debug EXE，可在 Rust 源码设置断点 |
 | 前端：Edge 断点调试（仅 UI） | 自动启动 Vite 并打开 Edge，可在 TypeScript / TSX 源码设置断点；不提供 Tauri 桌面命令 |
 | 构建：Windows EXE（Release） | 执行 `npm run build:desktop` |
-| 构建：NSIS 安装包 | 执行 `npm run build:installer` |
+| 构建：Windows x64 便携包 | 执行 `npm run build:portable` |
 | 构建：前端 | 执行 `npm run build` |
 
 配置见 [launch.json](../.vscode/launch.json) 与 [tasks.json](../.vscode/tasks.json)。`F5` 启动所选入口；`Ctrl+Shift+B` 默认构建 Release 桌面 EXE，也可通过“终端 → 运行任务”选择 Debug 构建、安装包、前端构建或快速检查。
@@ -130,19 +130,13 @@ npm run build:desktop
 src-tauri/target/release/suitcase.exe
 ```
 
-### 4.3 NSIS 安装包
+### 4.3 Windows x64 便携包
 
 ```powershell
-npm run build:installer
+npm run build:portable
 ```
 
-生成 NSIS 安装包到：
-
-```text
-src-tauri/target/release/bundle/nsis/Suitcase_<version>_x64-setup.exe
-```
-
-`tauri.conf.json` 中保留了 NSIS 配置。本地 `build:desktop` 不生成安装包，以便加快迭代。当前流程为在 Windows 本机构建并上传 Forgejo Release 草稿，详见 [RELEASING.md](RELEASING.md)。
+`src-tauri/target/release/bundle/portable/` 包含 `Suitcase_<version>_x64-portable.zip` 与 `SHA256SUMS`。验包和草稿发布流程见 [RELEASING.md](RELEASING.md)。
 
 > ⚠️ **发布包不做代码签名**。Windows 可能提示未知发布者或触发 SmartScreen 警告，原因与权衡见 [SECURITY.md](../SECURITY.md#已知的非漏洞行为)。
 

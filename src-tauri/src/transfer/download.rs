@@ -11,6 +11,7 @@ use crate::{
     error::AppError,
     file_ops::{LocalDownloadPath, MountId, RemotePath, publish_without_overwrite},
     koofr_api::{FileInfo, KoofrApi, next_body_chunk},
+    logging::AppLogger,
 };
 
 use super::{
@@ -96,12 +97,22 @@ async fn run_download(
     );
     let permit = manager.acquire(TransferDirection::Download, &cancel).await;
     let progress = Arc::new(AtomicU64::new(initial_progress));
-    let verify_hash = app
-        .state::<crate::AppState>()
+    let state = app.state::<crate::AppState>();
+    let verify_hash = state
         .settings
         .download_behavior()
         .await
         .verify_hash_after_download;
+    let report_running = |bytes, total| {
+        emit_progress(
+            &app,
+            &transfer_id,
+            TransferDirection::Download,
+            TransferState::Running,
+            bytes,
+            Some(total),
+        );
+    };
     let mut retries_completed = 0_u32;
     let started = match permit {
         Ok(permit) => checkpoints.mark_active(&transfer_id).await.map(|()| permit),
@@ -113,7 +124,11 @@ async fn run_download(
             let result = match refresh_remote(api, checkpoints, &mut checkpoint).await {
                 Ok(()) => {
                     download_inner(
-                        &app,
+                        DownloadEffects {
+                            manager,
+                            logger: &state.logger,
+                            report_running: &report_running,
+                        },
                         api,
                         &cancel,
                         &checkpoint,
@@ -154,10 +169,7 @@ async fn run_download(
             if let Some(path) = &result.local_path
                 && *path != checkpoint.local_path
             {
-                let _ = app
-                    .state::<crate::AppState>()
-                    .download_history
-                    .set_local_path(&transfer_id, path);
+                let _ = state.download_history.set_local_path(&transfer_id, path);
             }
             Ok(result)
         }
@@ -217,8 +229,14 @@ async fn refresh_remote(
     Ok(())
 }
 
+struct DownloadEffects<'a> {
+    manager: &'a TransferManager,
+    logger: &'a AppLogger,
+    report_running: &'a (dyn Fn(u64, u64) + Sync),
+}
+
 async fn download_inner(
-    app: &AppHandle,
+    effects: DownloadEffects<'_>,
     api: &KoofrApi,
     cancel: &CancellationToken,
     checkpoint: &DownloadCheckpoint,
@@ -228,8 +246,7 @@ async fn download_inner(
     let mount_id = MountId::parse(checkpoint.mount_id.clone())?;
     let remote_path = RemotePath::parse(checkpoint.remote_path.clone())?;
     let offset = partial_length(checkpoint).await?;
-    let app_state = app.state::<crate::AppState>();
-    let logger = &app_state.logger;
+    let logger = effects.logger;
     let transfer_id = Some(checkpoint.transfer_id.as_str());
     logger.debug(
         "transfer",
@@ -272,14 +289,7 @@ async fn download_inner(
     );
     let mut output = open_partial(checkpoint, mode).await?;
     progress.store(transferred, Ordering::Relaxed);
-    emit_progress(
-        app,
-        &checkpoint.transfer_id,
-        TransferDirection::Download,
-        TransferState::Running,
-        transferred,
-        Some(checkpoint.expected_size),
-    );
+    (effects.report_running)(transferred, checkpoint.expected_size);
     let mut stream = response.bytes_stream();
     let mut transferred = transferred;
     loop {
@@ -289,21 +299,14 @@ async fn download_inner(
         };
         match next {
             Some(chunk) => {
-                app.state::<crate::AppState>()
-                    .transfers
+                effects
+                    .manager
                     .throttle(&checkpoint.transfer_id, chunk.len(), cancel)
                     .await?;
                 output.write_all(&chunk).await?;
                 transferred = transferred.saturating_add(chunk.len() as u64);
                 progress.store(transferred, Ordering::Relaxed);
-                emit_progress(
-                    app,
-                    &checkpoint.transfer_id,
-                    TransferDirection::Download,
-                    TransferState::Running,
-                    transferred,
-                    Some(checkpoint.expected_size),
-                );
+                (effects.report_running)(transferred, checkpoint.expected_size);
             }
             None => break,
         }
@@ -366,4 +369,86 @@ fn expected_size(info: &FileInfo) -> Result<u64, AppError> {
 
 async fn account_owner(api: &KoofrApi) -> Result<String, AppError> {
     api.recovery_scope().await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use httpmock::{Method::GET, MockServer};
+
+    use super::*;
+    use crate::{logging::LogConfig, settings::LogLevel};
+
+    #[tokio::test]
+    async fn resumes_at_the_partial_length_and_reports_progress_without_a_window() {
+        let directory =
+            std::env::temp_dir().join(format!("suitcase-download-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir(&directory).await.unwrap();
+        let existing = directory.join("example.bin");
+        let partial = directory.join("partial");
+        tokio::fs::write(&existing, b"keep").await.unwrap();
+        tokio::fs::write(&partial, b"ab").await.unwrap();
+
+        let server = MockServer::start_async().await;
+        let response = server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/content/api/v2/mounts/mount_1/files/get")
+                    .query_param("path", "/example.bin")
+                    .header("range", "bytes=2-");
+                then.status(206)
+                    .header("content-range", "bytes 2-3/4")
+                    .body("cd");
+            })
+            .await;
+        let api = KoofrApi::new(&server.base_url()).unwrap();
+        api.set_test_session("test-session").await;
+        let checkpoint = DownloadCheckpoint {
+            transfer_id: uuid::Uuid::new_v4().to_string(),
+            owner_id: "owner".to_owned(),
+            mount_id: "mount_1".to_owned(),
+            remote_path: "/example.bin".to_owned(),
+            local_path: existing.clone(),
+            partial_path: partial.clone(),
+            expected_size: 4,
+            remote_hash: String::new(),
+            remote_modified: 0,
+            resume_allowed: true,
+            retained_at: 0,
+        };
+        let logger = AppLogger::initialize(LogConfig {
+            directory: directory.clone(),
+            level: LogLevel::Error,
+            retention_days: 1,
+            max_file_bytes: 1024,
+        })
+        .unwrap();
+        let manager = TransferManager::default();
+        let marks = Mutex::new(Vec::new());
+        let result = download_inner(
+            DownloadEffects {
+                manager: &manager,
+                logger: &logger,
+                report_running: &|bytes, total| marks.lock().unwrap().push((bytes, total)),
+            },
+            &api,
+            &CancellationToken::new(),
+            &checkpoint,
+            Arc::new(AtomicU64::new(2)),
+            false,
+        )
+        .await
+        .unwrap();
+
+        response.assert_async().await;
+        let published = result.local_path.unwrap();
+        assert_ne!(published, existing);
+        assert_eq!(tokio::fs::read(&published).await.unwrap(), b"abcd");
+        assert_eq!(tokio::fs::read(&existing).await.unwrap(), b"keep");
+        assert!(!partial.exists());
+        assert_eq!(*marks.lock().unwrap(), [(2, 4), (4, 4)]);
+        drop(logger);
+        tokio::fs::remove_dir_all(directory).await.unwrap();
+    }
 }

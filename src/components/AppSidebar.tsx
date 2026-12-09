@@ -21,6 +21,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { memo, useState } from 'react'
+import { useGlidingIndicator } from '../hooks/useGlidingIndicator'
 import type { FavoriteFolder } from '../types/backend'
 import type { FileToolId } from '../types/fileTools'
 import { formatStorageMegabytes } from '../utils/format'
@@ -105,6 +106,14 @@ export const AppSidebar = memo(function AppSidebar({
   storageTotal,
 }: AppSidebarProps) {
   const [fileToolsOpen, setFileToolsOpen] = useState(true)
+  const {
+    containerRef: scrollRef,
+    indicatorRef: glidePillRef,
+    remeasure: remeasureGlide,
+  } = useGlidingIndicator<HTMLDivElement>(
+    '.nav-item--active',
+    `${activeView}:${activeFileTool}:${activeFavoriteLocation?.mountId ?? ''}:${activeFavoriteLocation?.path ?? ''}:${favoriteFolders.length}:${fileToolsOpen}`,
+  )
 
   const storagePercent = storageUsed !== null && storageTotal !== null && storageTotal > 0
     ? Math.min(100, Math.max(0, (storageUsed / storageTotal) * 100))
@@ -112,7 +121,8 @@ export const AppSidebar = memo(function AppSidebar({
 
   return (
     <aside className="sidebar" aria-label="主导航">
-      <div className="sidebar__scroll">
+      <div ref={scrollRef} className="sidebar__scroll">
+        <span ref={glidePillRef} className="nav-glide-pill" aria-hidden="true" />
         <div className="sidebar__section sidebar__section--first">
           <p className="sidebar__section-label">文件</p>
           <nav className="sidebar__nav" aria-label="文件导航">
@@ -219,46 +229,46 @@ export const AppSidebar = memo(function AppSidebar({
               {fileToolsActive ? (
                 <span className="nav-dot nav-dot--active" aria-label="文件工具正在扫描" />
               ) : null}
-              {fileToolsOpen ? (
-                <ChevronDown size={13} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
-              )}
+              <ChevronDown className="sidebar__chevron" size={13} strokeWidth={2} aria-hidden="true" />
             </span>
           </button>
 
-          <nav className="sidebar__nav" aria-label="文件工具导航">
-            {fileToolItems.map(({ id, label, icon: Icon }) => {
-              const isActive = activeView === 'fileTools' && activeFileTool === id
-              const badgeCount = id === 'empty'
-                ? (fileToolsBadges?.empty ?? 0)
-                : id === 'duplicates'
-                  ? (fileToolsBadges?.duplicates ?? 0)
-                  : 0
-              return (
-                <button
-                  className={`nav-item nav-item--tool${isActive ? ' nav-item--active' : ''}`}
-                  key={id}
-                  type="button"
-                  title={label}
-                  onClick={() => {
-                    if (onSelectFileTool) {
-                      onSelectFileTool(id)
-                    } else {
-                      onSelect('fileTools')
-                    }
-                  }}
-                  aria-current={isActive ? 'page' : undefined}
-                >
-                  <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
-                  <span className="nav-item__label">{label}</span>
-                  {badgeCount > 0 ? (
-                    <span className="nav-badge nav-badge--muted">{badgeCount}</span>
-                  ) : null}
-                </button>
-              )
-            })}
-          </nav>
+          <div className="sidebar__collapsible" onTransitionEnd={remeasureGlide}>
+            <div className="sidebar__collapsible-inner">
+              <nav className="sidebar__nav" aria-label="文件工具导航">
+                {fileToolItems.map(({ id, label, icon: Icon }) => {
+                  const isActive = activeView === 'fileTools' && activeFileTool === id
+                  const badgeCount = id === 'empty'
+                    ? (fileToolsBadges?.empty ?? 0)
+                    : id === 'duplicates'
+                      ? (fileToolsBadges?.duplicates ?? 0)
+                      : 0
+                  return (
+                    <button
+                      className={`nav-item nav-item--tool${isActive ? ' nav-item--active' : ''}`}
+                      key={id}
+                      type="button"
+                      title={label}
+                      onClick={() => {
+                        if (onSelectFileTool) {
+                          onSelectFileTool(id)
+                        } else {
+                          onSelect('fileTools')
+                        }
+                      }}
+                      aria-current={isActive ? 'page' : undefined}
+                    >
+                      <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
+                      <span className="nav-item__label">{label}</span>
+                      {badgeCount > 0 ? (
+                        <span className="nav-badge nav-badge--muted">{badgeCount}</span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </nav>
+            </div>
+          </div>
         </div>
       </div>
 

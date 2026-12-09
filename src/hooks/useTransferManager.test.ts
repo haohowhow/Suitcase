@@ -41,7 +41,7 @@ it('queues every selected item while limiting dispatch and cancelling waiting it
   const showNotice = vi.fn()
   const openDestination = vi.fn()
   const { result, rerender } = renderHook(({ auth }) =>
-    useTransferManager(auth, null, 'koofr', refresh, refresh, showNotice, openDestination),
+    useTransferManager(auth, null, refresh, refresh, showNotice, openDestination),
   { initialProps: { auth: 'signedIn' } })
   await act(async () => { await result.current.startDownloads(files, 'mount-1', 'C:/Downloads') })
 
@@ -87,7 +87,7 @@ it('queues folder split prompts and removes them after a reply or a cancelled tr
   const showNotice = vi.fn()
   const openDestination = vi.fn()
   const { result, rerender } = renderHook(({ auth }) =>
-    useTransferManager(auth, null, 'koofr', refresh, refresh, showNotice, openDestination),
+    useTransferManager(auth, null, refresh, refresh, showNotice, openDestination),
   { initialProps: { auth: 'signedIn' } })
   await act(async () => { await result.current.startDownloads(folders, 'mount-1', 'C:/Downloads') })
   expect(result.current.folderSplitOffer?.folderName).toBe('First')
@@ -110,7 +110,7 @@ it('reports remote preparation failures directly and reopens the destination onl
   const showNotice = vi.fn()
   const openDestination = vi.fn()
   const { result } = renderHook(() =>
-    useTransferManager('signedIn', null, 'koofr', refresh, refresh, showNotice, openDestination),
+    useTransferManager('signedIn', null, refresh, refresh, showNotice, openDestination),
   )
   const file = {
     name: 'Package', path: '/Package', entryType: 'dir', size: 0, modified: 0, hash: '', contentType: '',
