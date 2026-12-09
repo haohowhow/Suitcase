@@ -196,9 +196,10 @@
 /* Scope Picker & Card */
 
 .ft-scope-card {
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 11px;
   background: var(--surface);
+  box-shadow: var(--card-shadow);
   overflow: hidden;
 }
 
@@ -298,9 +299,10 @@
   position: relative;
   min-width: 0;
   padding: 11px 12px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
   background: var(--surface);
+  box-shadow: var(--card-shadow);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -309,12 +311,14 @@
   transition:
     border-color var(--motion-micro) ease-out,
     background-color var(--motion-micro) ease-out,
-    box-shadow var(--motion-micro) ease-out;
+    box-shadow var(--motion-micro) ease-out,
+    transform var(--motion-micro) ease-out;
 }
 
 .ft-mount-card:hover:not(.ft-mount-card--offline) {
-  border-color: var(--border-strong);
+  border-color: var(--card-border-hover);
   background: var(--surface-raised);
+  box-shadow: var(--card-shadow-hover);
 }
 
 .ft-mount-card:has(.ft-mount-card__input:focus-visible),
@@ -770,9 +774,10 @@
 }
 
 .ft-table {
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 11px;
   background: var(--surface);
+  box-shadow: var(--card-shadow);
   overflow: hidden;
 }
 
@@ -805,7 +810,7 @@
 }
 
 .ft-table__row:hover {
-  background: #f5f7fa;
+  background: var(--row-hover);
 }
 
 .ft-table__row--interactive {
@@ -1088,10 +1093,19 @@
 }
 
 .ft-group-card {
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 11px;
   background: var(--surface);
+  box-shadow: var(--card-shadow);
   overflow: hidden;
+  transition:
+    border-color var(--motion-micro) ease-out,
+    box-shadow var(--motion-micro) ease-out;
+}
+
+.ft-group-card:hover {
+  border-color: var(--card-border-hover);
+  box-shadow: var(--card-shadow-hover);
 }
 
 .ft-group-card__header {
@@ -1464,9 +1478,10 @@
 
 .ft-insights-card {
   padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 11px;
   background: var(--surface);
+  box-shadow: var(--card-shadow);
   display: grid;
   gap: 12px;
 }

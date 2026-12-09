@@ -48,9 +48,16 @@ Suitcase should feel like a calm Windows file manager: compact, dependable, and 
 
 The complete list of file-type tokens is defined in `src/styles.css`. This includes additional families for slides, video, audio, code, text, font, ebook, disk, and database.
 
-### Theme accents
+### Theme accents & skins
 
-The `koofr`, `ocean`, `iris`, `coral`, and `berry` themes may override only the five accent tokens. Neutral surfaces, statuses, and text remain stable so file-management semantics do not shift with appearance preferences.
+The `koofr`, `ocean`, `iris`, `coral`, and `berry` themes override the five accent tokens plus the three harmonized aurora orb hues (`--aurora-a`, `--aurora-b`, `--aurora-c`). Neutral surfaces, statuses, and text remain stable in the default `classic` skin so file-management semantics do not shift with appearance preferences.
+
+Suitcase provides two official interface skins (`src/skins.css`):
+
+1. **`classic` (素雅经典)** — The seamless full-bleed desktop default: continuous warm-stone sidebar column (`--sidebar`) spanning from the titlebar down across a single `1px` hairline into a crisp edge-to-edge workspace sheet (`--surface`), quiet neutral nav indicators, and fast `120ms–200ms` transitions.
+2. **`aurora` (琉璃光影)** — Sunlit Frosted Acrylic Floating Islands: calibrated mineral-silk backdrop harmonized with all 5 accent themes (`--mineral-a/b/c`) + subtle tactile grain and slow ivory light curtains, framing separate 4-corner-rounded (`14px`) frosted acrylic islands (`backdrop-filter: blur(28px–32px)`) for the sidebar, workspace, and transfer inspector, paired with elastic gliding active pills (`useGlidingIndicator`), cursor-tracking card sheen (`usePointerSpotlight`), enamel specular buttons, `22ms`-staggered folder transitions, and SVG checkmark stroke draw-in.
+
+On first launch (`skinPrompted` unset in `koofr-ui-preferences`), Suitcase presents `SkinOnboardingModal` with live miniature UI previews so the user can pick either skin and accent color immediately; users can switch anytime via the title bar toggle, Login theme modal, or `Settings → Appearance`.
 
 ### Rules
 
@@ -214,4 +221,4 @@ Strategy: mixed, restrained to native desktop hierarchy.
 - The title bar, sidebar, sticky workspace toolbar, menus, modal, and narrow-window transfer rail may use restrained translucency because they are structural or floating chrome. Operational rows and settings cards remain solid.
 - Do not stack multiple light translucent surfaces; a modal sits over a dimming backdrop and menus sit directly over solid workspace content.
 - Nested controls use tighter radii than the containing modal or section.
-- Avoid decorative glass, gradients, or texture in operational file-management surfaces.
+- Avoid decorative neon gradients, ambient pastel fog, or arbitrary 1-corner cutouts in operational surfaces; reserve floating studio sheets, gliding pills, and pointer-tracking ceramic sheen for the opt-in `aurora` skin, which must honor `prefers-reduced-motion` (`data-reduce-motion="true"`), `prefers-reduced-transparency`, and `prefers-contrast: more`.

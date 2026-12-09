@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AppSidebar, type NavView } from './components/AppSidebar'
 import { Modal } from './components/Modal'
 import { KeyboardShortcutsModal } from './components/KeyboardShortcuts'
+import { SkinOnboardingModal } from './components/SkinOnboardingModal'
 import { ThemePicker } from './components/ThemePicker'
 import { TitleBar } from './components/TitleBar'
 import { WorkspaceTabs, type WorkspaceTabItem } from './components/WorkspaceTabs'
@@ -25,7 +26,15 @@ import {
   isTauriRuntime,
   koofr,
 } from './services/koofr'
-import { readStoredTheme, storeTheme, type ThemeId } from './theme'
+import {
+  hasPromptedSkinSelection,
+  readStoredSkin,
+  readStoredTheme,
+  storeSkin,
+  storeTheme,
+  type SkinId,
+  type ThemeId,
+} from './theme'
 import { useAppSettings } from './hooks/useAppSettings'
 import { useFileToolsManager } from './features/file-tools/useFileToolsManager'
 import { useFavoriteFolders } from './hooks/useFavoriteFolders'
@@ -33,6 +42,7 @@ import { useDesktopTransferControls } from './hooks/useDesktopTransferControls'
 import { useTransferManager } from './hooks/useTransferManager'
 import { useSyncManager } from './hooks/useSyncManager'
 import { useLatestRef } from './hooks/useLatestRef'
+import { usePointerSpotlight } from './hooks/usePointerSpotlight'
 import { installRuntimeTranslations } from './i18n'
 import {
   hasOpenDialog,
@@ -76,7 +86,7 @@ const FileToolsWorkspace = lazy(() =>
 )
 
 type ShareTab = 'items' | 'links'
-type ModalKind = 'settings' | 'shortcuts' | 'theme' | 'download' | 'splitUpload' | 'splitPrompt' | 'uploadDrop' | 'floatingPrompt' | 'share' | 'createFolder' | 'rename' | 'move' | 'copy' | 'delete' | 'emptyTrash' | null
+type ModalKind = 'settings' | 'shortcuts' | 'theme' | 'skinOnboarding' | 'download' | 'splitUpload' | 'splitPrompt' | 'uploadDrop' | 'floatingPrompt' | 'share' | 'createFolder' | 'rename' | 'move' | 'copy' | 'delete' | 'emptyTrash' | null
 type AuthState = 'checking' | 'signedOut' | 'signingIn' | 'signedIn'
 
 const SHARE_TABS: readonly WorkspaceTabItem<ShareTab>[] = [
@@ -120,9 +130,12 @@ function App() {
   const [operationBusy, setOperationBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [themeId, setThemeId] = useState<ThemeId>(readStoredTheme)
+  const [skinId, setSkinId] = useState<SkinId>(readStoredSkin)
+  const [skinPrompted, setSkinPrompted] = useState<boolean>(hasPromptedSkinSelection)
 
   const noticeTimeoutRef = useRef<number | null>(null)
   const toastRef = useRef<HTMLDivElement>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
   const showNotice = useCallback((message: string) => {
     setNotice(message)
     if (noticeTimeoutRef.current !== null) {
@@ -295,7 +308,7 @@ function App() {
     openDownloadDestination,
   )
   useDesktopTransferControls({
-    transfers, getTransfers, floatingCompletionVersion, settings, themeId,
+    transfers, getTransfers, floatingCompletionVersion, settings, themeId, skinId,
     pauseTransfer, resumeTransfer, setTransferVisible, showNotice, syncControl: sync,
   })
 
@@ -407,6 +420,13 @@ function App() {
   const floatingPromptAnsweredRef = useRef(false)
 
   useEffect(() => {
+    if (authState === 'checking' || skinPrompted) return
+    if (modalKind !== null || filePreview !== null) return
+    setModalKind('skinOnboarding')
+  }, [authState, filePreview, modalKind, skinPrompted])
+
+  useEffect(() => {
+    if (!skinPrompted) return
     if (shouldPromptForFloatingWindow(
       authState === 'signedIn',
       settings !== null,
@@ -415,7 +435,7 @@ function App() {
     )) {
       setModalKind('floatingPrompt')
     }
-  }, [authState, modalKind, settings])
+  }, [authState, modalKind, settings, skinPrompted])
 
   const respondToFloatingPrompt = useCallback(
     async (enabled: boolean) => {
@@ -478,10 +498,36 @@ function App() {
     }
   }, [authState, settings?.idleAutoLogoutMinutes])
 
-  const selectTheme = (nextTheme: ThemeId) => {
+  const selectTheme = useCallback((nextTheme: ThemeId) => {
     setThemeId(nextTheme)
     storeTheme(nextTheme)
-  }
+  }, [])
+
+  const previewSkin = useCallback((nextSkin: SkinId) => {
+    setSkinId(nextSkin)
+    storeSkin(nextSkin, false)
+  }, [])
+
+  const selectSkin = useCallback((nextSkin: SkinId) => {
+    setSkinId(nextSkin)
+    setSkinPrompted(true)
+    storeSkin(nextSkin, true)
+  }, [])
+
+  const toggleSkin = useCallback(() => {
+    setSkinId((current) => {
+      const next = current === 'aurora' ? 'classic' : 'aurora'
+      setSkinPrompted(true)
+      storeSkin(next, true)
+      return next
+    })
+  }, [])
+
+  const confirmSkinOnboarding = useCallback(() => {
+    storeSkin(skinId, true)
+    setSkinPrompted(true)
+    setModalKind((current) => (current === 'skinOnboarding' ? null : current))
+  }, [skinId])
 
   const login = async (email: string, appPassword: string, rememberPassword: boolean) => {
     if (!isTauriRuntime()) {
@@ -976,14 +1022,23 @@ function App() {
   const handleOpenDownloadedFolder = useCallback((id: string) => void openDownloadedFolder(id), [openDownloadedFolder])
   const handleClearFinishedTransfers = useCallback(() => void clearFinishedTransfers(), [clearFinishedTransfers])
 
+  usePointerSpotlight(shellRef, skinId === 'aurora' && !(settings?.reduceMotion ?? false))
+
   return (
     <div
+      ref={shellRef}
       className="app-shell"
       data-theme={themeId}
+      data-skin={skinId}
+      data-signed-in={authState === 'signedIn' ? 'true' : 'false'}
       data-density={settings?.density ?? 'standard'}
       data-reduce-motion={settings?.reduceMotion ? 'true' : 'false'}
     >
-      <TitleBar />
+      <div className="aurora-backdrop" aria-hidden="true">
+        <span className="aurora-silk aurora-silk--one" />
+        <span className="aurora-silk aurora-silk--two" />
+      </div>
+      <TitleBar skinId={skinId} onSelectSkin={selectSkin} onToggleSkin={toggleSkin} />
 
       {authState === 'checking' ? (
         <main className="auth-loading" aria-live="polite">
@@ -1093,6 +1148,7 @@ function App() {
             </Suspense>
           ) : collectionView !== null ? (
             <CollectionWorkspace
+              key={collectionView}
               view={collectionView}
               files={collections.files}
               trash={collections.trash}
@@ -1440,6 +1496,8 @@ function App() {
               onForgetLogin={() => void forgetSavedLogin()}
               themeId={themeId}
               onThemeChange={selectTheme}
+              skinId={skinId}
+              onSkinChange={selectSkin}
               onAppearanceChange={updateAppearance}
               onGeneralChange={updateGeneral}
               onTransferAdvancedChange={updateAdvancedTransfer}
@@ -1465,9 +1523,19 @@ function App() {
         <KeyboardShortcutsModal onClose={() => setModalKind(null)} />
       ) : null}
       {modalKind === 'theme' ? (
-        <Modal title="外观主题" actionLabel="完成" onClose={() => setModalKind(null)}>
-          <ThemePicker value={themeId} onChange={selectTheme} />
+        <Modal title="外观主题" actionLabel="完成" wide onClose={() => setModalKind(null)}>
+          <ThemePicker value={themeId} onChange={selectTheme} skinId={skinId} onSkinChange={selectSkin} />
         </Modal>
+      ) : null}
+
+      {authState !== 'checking' && modalKind === 'skinOnboarding' ? (
+        <SkinOnboardingModal
+          skinId={skinId}
+          themeId={themeId}
+          onSelectSkin={previewSkin}
+          onSelectTheme={selectTheme}
+          onConfirm={confirmSkinOnboarding}
+        />
       ) : null}
 
       {filePreview ? (

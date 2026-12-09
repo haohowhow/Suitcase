@@ -346,4 +346,26 @@ describe('SettingsPanel new sections', () => {
     await user.type(search, 'F2')
     expect(screen.getByText('重命名所选项目')).not.toBeNull()
   })
+
+  it('switches interface skin and displays reduced-motion note for Ceramic Float', async () => {
+    const user = userEvent.setup()
+    const onSkinChange = vi.fn()
+
+    renderSettings({
+      skinId: 'classic',
+      onSkinChange,
+    })
+    await user.click(screen.getByRole('tab', { name: '外观' }))
+    await user.click(screen.getByRole('radio', { name: /琉璃光影/ }))
+    expect(onSkinChange).toHaveBeenCalledWith('aurora')
+
+    renderSettings({
+      settings: { ...SETTINGS, reduceMotion: true },
+      skinId: 'aurora',
+      onSkinChange,
+    })
+    const appearanceTabs = screen.getAllByRole('tab', { name: '外观' })
+    await user.click(appearanceTabs[1])
+    expect(screen.getByText(/琉璃光影皮肤的滑动指示与微光动效将自动保持静止/)).not.toBeNull()
+  })
 })

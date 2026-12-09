@@ -1,4 +1,4 @@
-import type { ThemeId } from '../theme'
+import type { SkinId, ThemeId } from '../theme'
 import type { InterfaceLanguage } from './backend'
 
 export type FloatingTransferMode = 'active' | 'attention' | 'offline' | 'paused' | 'idle'
@@ -22,6 +22,7 @@ export interface FloatingTransferSnapshot extends FloatingTransferSummary {
   readonly language: InterfaceLanguage
   readonly reduceMotion: boolean
   readonly themeId: ThemeId
+  readonly skinId?: SkinId
   readonly compactEnabled: boolean
   readonly clickToggleEnabled: boolean
   readonly doubleClickOpenEnabled: boolean

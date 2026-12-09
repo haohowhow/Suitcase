@@ -1,15 +1,25 @@
 import { Check } from 'lucide-react'
 import type { CSSProperties } from 'react'
-import { themes, type ThemeId } from '../theme'
+import { themes, type SkinId, type ThemeId } from '../theme'
+import { SkinPreviewPicker } from './SkinPreviewPicker'
 
 interface ThemePickerProps {
   value: ThemeId
   onChange: (theme: ThemeId) => void
+  skinId?: SkinId
+  onSkinChange?: (skin: SkinId) => void
 }
 
-export function ThemePicker({ value, onChange }: ThemePickerProps) {
+export function ThemePicker({ value, onChange, skinId, onSkinChange }: ThemePickerProps) {
   return (
     <div className="theme-picker">
+      {skinId && onSkinChange ? (
+        <div className="theme-picker__skin-section">
+          <p className="theme-picker__intro">选择界面皮肤风格，可实时切换。</p>
+          <SkinPreviewPicker value={skinId} onChange={onSkinChange} compact />
+        </div>
+      ) : null}
+
       <p className="theme-picker__intro">选择应用的界面强调色。</p>
       <div className="theme-picker__grid" role="radiogroup" aria-label="颜色主题">
         {themes.map((theme) => {

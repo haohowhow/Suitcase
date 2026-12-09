@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import { summarizeFloatingTransfers } from '../features/transfers/floatingTransfer'
 import { isTauriRuntime, koofr } from '../services/koofr'
-import type { ThemeId } from '../theme'
+import type { SkinId, ThemeId } from '../theme'
 import type { AppSettings } from '../types/backend'
 import { useLatestRef } from './useLatestRef'
 import type { SyncManagerController } from './useSyncManager'
@@ -12,12 +12,13 @@ type DesktopTransferControls = Pick<ReturnType<typeof useTransferManager>,
   'pauseTransfer' | 'resumeTransfer' | 'setTransferVisible'> & {
     settings: AppSettings | null
     themeId: ThemeId
+    skinId: SkinId
     showNotice: (message: string) => void
     syncControl: Pick<SyncManagerController, 'pairs' | 'completionVersion' | 'setPairPaused'>
   }
 
 export function useDesktopTransferControls({
-  transfers, getTransfers, floatingCompletionVersion, settings, themeId,
+  transfers, getTransfers, floatingCompletionVersion, settings, themeId, skinId,
   pauseTransfer, resumeTransfer, setTransferVisible, showNotice, syncControl,
 }: DesktopTransferControls) {
   const syncControlRef = useLatestRef(syncControl)
@@ -42,6 +43,7 @@ export function useDesktopTransferControls({
         language: settings?.language ?? 'system',
         reduceMotion: settings?.reduceMotion ?? false,
         themeId,
+        skinId,
         compactEnabled: settings?.floatingWindowCompactEnabled ?? true,
         clickToggleEnabled: settings?.floatingWindowClickToggleEnabled ?? true,
         doubleClickOpenEnabled:
@@ -60,6 +62,7 @@ export function useDesktopTransferControls({
     settings?.floatingWindowClickToggleEnabled,
     settings?.floatingWindowDoubleClickOpenEnabled,
     themeId,
+    skinId,
     transfers,
     syncControl?.pairs,
   ])

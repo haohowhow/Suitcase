@@ -18,7 +18,7 @@ import type { FloatingTransferDirection, FloatingTransferSnapshot } from '../../
 const INITIAL_SNAPSHOT: FloatingTransferSnapshot = {
   mode: 'idle', direction: null, percent: null, taskCount: 0, activityKind: 'none', syncPairCount: 0, syncIssueCount: 0,
   uploadBytesPerSecond: 0, downloadBytesPerSecond: 0, completionVersion: 0, language: 'system', reduceMotion: false,
-  themeId: 'koofr', compactEnabled: true, clickToggleEnabled: true, doubleClickOpenEnabled: true, resumablePausedCount: 0,
+  themeId: 'koofr', skinId: 'classic', compactEnabled: true, clickToggleEnabled: true, doubleClickOpenEnabled: true, resumablePausedCount: 0,
 }
 
 const RING_RADIUS = 17.5
@@ -269,6 +269,7 @@ export function FloatingTransferWindow() {
       <div
         className={`floating-transfer-shell floating-transfer-shell--${visualMode}${visualCompact ? ' floating-transfer-shell--compact' : ''}`}
         data-theme={snapshot.themeId}
+        data-skin={snapshot.skinId ?? 'classic'}
         data-reduce-motion={snapshot.reduceMotion ? 'true' : 'false'}
         data-click-toggle={canHoverToggle ? 'true' : 'false'}
         role="button"

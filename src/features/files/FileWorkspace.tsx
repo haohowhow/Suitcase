@@ -434,7 +434,7 @@ export const FileWorkspace = memo(function FileWorkspace({
     ? `更新于 ${lastSyncedAt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
     : '尚未更新'
 
-  return (
+  const workspace = (
     <main className="workspace" onContextMenu={(event) => {
       if (event.target instanceof Element && event.target.closest('.file-list, .workspace__heading-row')) {
         showContextMenu(event)
@@ -582,7 +582,7 @@ export const FileWorkspace = memo(function FileWorkspace({
 
       <section
         ref={listRef}
-        className="file-list file-list--workspace"
+        className={`file-list file-list--workspace${displayedSelection.size > 0 ? ' file-list--has-selection' : ''}`}
         role="grid"
         aria-label="文件列表"
         aria-busy={loading}
@@ -658,85 +658,93 @@ export const FileWorkspace = memo(function FileWorkspace({
           </div>
         ) : null}
 
-        {visibleFiles.map((file) => {
-          const splitRestore = splitPackages.get(file.path)
-          const originalName = splitRestore?.fileName
-            ?? splitNameHints.get(file.path)
-            ?? (isCheckingSplitPackage(file.path) && isDirectory(file) ? splitPackageNameHint(file.name) : undefined)
-          const kind = originalName ? fileKindByName(originalName) : fileKind(file)
-          const selected = displayedSelection.has(file.path)
-          const directory = isDirectory(file)
-          const previewable = isPreviewableFile(file)
-          return (
-            <div className={`file-row${selected ? ' file-row--selected' : ''}${clipboard?.cutPaths.has(file.path) ? ' file-row--cut' : ''}`}
-              role="row" aria-selected={selected} key={file.path} data-selection-path={file.path}
-              onContextMenu={(event) => showContextMenu(event, file)}
-              onClick={(event) => {
-                if (event.target instanceof Element && event.target.closest('button')) return
-                selectItem(file.path, event)
-                event.currentTarget.querySelector<HTMLButtonElement>('.file-name')?.focus({ preventScroll: true })
-              }}>
-              <button
-                className={`checkbox${selected ? ' checkbox--checked' : ''}`}
-                type="button"
-                role="checkbox"
-                aria-checked={selected}
-                onClick={(event) => selectItem(file.path, event, true)}
-                aria-label={`${selected ? '取消选择' : '选择'} ${file.name}`}
-              >
-                {selected ? <Check size={12} strokeWidth={2.4} /> : null}
-              </button>
-              <button
-                className="file-name file-name--button"
-                type="button"
-                onClick={(event) => selectItem(file.path, event)}
-                onDoubleClick={(event) => {
-                  if (!event.ctrlKey && !event.metaKey && !event.shiftKey) openItem(file)
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-                    event.preventDefault()
-                    if (!event.repeat) openItem(file)
-                  }
-                }}
-              >
-                <FileTypeIcon kind={kind} />
-                <strong translate="no">{file.name}</strong>
-              </button>
-              <span role="gridcell">{formatModified(file.modified)}</span>
-              <span className="file-cell--size" role="gridcell">{directory ? '-' : formatBytes(file.size)}</span>
-              {splitRestore ? (
-                <div className="row-actions" role="gridcell">
-                  <button className="row-action" type="button" aria-label={RESTORE_SPLIT_LABEL} title={RESTORE_SPLIT_LABEL}
-                    onClick={() => onDownload({ ...file, splitRestore })}>
-                    <ArchiveRestore size={15} strokeWidth={1.8} />
-                  </button>
-                  <button className="row-action" type="button" aria-label={`打开 ${file.name}`} onClick={() => onNavigate(file.path)}>
-                    <ChevronRight size={16} strokeWidth={1.8} />
-                  </button>
-                </div>
-              ) : previewable ? (
-                <div className="row-actions" role="gridcell">
-                  <button className="row-action" type="button" aria-label={`预览 ${file.name}`} onClick={() => onPreview(file)}>
-                    <Eye size={15} strokeWidth={1.8} />
-                  </button>
-                  <button className="row-action" type="button" aria-label={`下载 ${file.name}`} onClick={() => onDownload(file)}>
-                    <ArrowDownToLine size={15} strokeWidth={1.8} />
-                  </button>
-                </div>
-              ) : (
+        <div className="file-rows-stage" key={scope} role="rowgroup">
+          {visibleFiles.map((file) => {
+            const splitRestore = splitPackages.get(file.path)
+            const originalName = splitRestore?.fileName
+              ?? splitNameHints.get(file.path)
+              ?? (isCheckingSplitPackage(file.path) && isDirectory(file) ? splitPackageNameHint(file.name) : undefined)
+            const kind = originalName ? fileKindByName(originalName) : fileKind(file)
+            const selected = displayedSelection.has(file.path)
+            const directory = isDirectory(file)
+            const previewable = isPreviewableFile(file)
+            return (
+              <div className={`file-row${selected ? ' file-row--selected' : ''}${clipboard?.cutPaths.has(file.path) ? ' file-row--cut' : ''}`}
+                role="row" aria-selected={selected} key={file.path} data-selection-path={file.path}
+                onContextMenu={(event) => showContextMenu(event, file)}
+                onClick={(event) => {
+                  if (event.target instanceof Element && event.target.closest('button')) return
+                  selectItem(file.path, event)
+                  event.currentTarget.querySelector<HTMLButtonElement>('.file-name')?.focus({ preventScroll: true })
+                }}>
                 <button
-                  className="row-action"
+                  className={`checkbox${selected ? ' checkbox--checked' : ''}`}
                   type="button"
-                  aria-label={directory ? `打开 ${file.name}` : `下载 ${file.name}`}
-                  onClick={() => directory ? onNavigate(file.path) : onDownload(file)}
+                  role="checkbox"
+                  aria-checked={selected}
+                  onClick={(event) => selectItem(file.path, event, true)}
+                  aria-label={`${selected ? '取消选择' : '选择'} ${file.name}`}
                 >
-                  {directory ? <ChevronRight size={16} strokeWidth={1.8} /> : <ArrowDownToLine size={15} strokeWidth={1.8} />}
+                  {selected ? <Check size={12} strokeWidth={2.4} /> : null}
                 </button>
-              )}
-            </div>
-          )
-        })}
+                <button
+                  className="file-name file-name--button"
+                  type="button"
+                  onClick={(event) => {
+                    if (directory && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                      onNavigate(file.path)
+                      return
+                    }
+                    selectItem(file.path, event)
+                  }}
+                  onDoubleClick={directory ? undefined : (event) => {
+                    if (!event.ctrlKey && !event.metaKey && !event.shiftKey) openItem(file)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                      event.preventDefault()
+                      if (!event.repeat) openItem(file)
+                    }
+                  }}
+                >
+                  <FileTypeIcon kind={kind} />
+                  <strong translate="no">{file.name}</strong>
+                </button>
+                <span role="gridcell">{formatModified(file.modified)}</span>
+                <span className="file-cell--size" role="gridcell">{directory ? '-' : formatBytes(file.size)}</span>
+                {splitRestore ? (
+                  <div className="row-actions" role="gridcell">
+                    <button className="row-action" type="button" aria-label={RESTORE_SPLIT_LABEL} title={RESTORE_SPLIT_LABEL}
+                      onClick={() => onDownload({ ...file, splitRestore })}>
+                      <ArchiveRestore size={15} strokeWidth={1.8} />
+                    </button>
+                    <button className="row-action" type="button" aria-label={`打开 ${file.name}`} onClick={() => onNavigate(file.path)}>
+                      <ChevronRight size={16} strokeWidth={1.8} />
+                    </button>
+                  </div>
+                ) : previewable ? (
+                  <div className="row-actions" role="gridcell">
+                    <button className="row-action" type="button" aria-label={`预览 ${file.name}`} onClick={() => onPreview(file)}>
+                      <Eye size={15} strokeWidth={1.8} />
+                    </button>
+                    <button className="row-action" type="button" aria-label={`下载 ${file.name}`} onClick={() => onDownload(file)}>
+                      <ArrowDownToLine size={15} strokeWidth={1.8} />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    className="row-action"
+                    type="button"
+                    aria-label={directory ? `打开 ${file.name}` : `下载 ${file.name}`}
+                    onClick={() => directory ? onNavigate(file.path) : onDownload(file)}
+                  >
+                    {directory ? <ChevronRight size={16} strokeWidth={1.8} /> : <ArrowDownToLine size={15} strokeWidth={1.8} />}
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
 
         {loading && visibleFiles.length === 0 ? (
           <div className="empty-state">
@@ -763,8 +771,6 @@ export const FileWorkspace = memo(function FileWorkspace({
           </div>
         ) : null}
       </section>
-      {currentMenu && <FileContextMenu x={currentMenu.x} y={currentMenu.y}
-        actions={menuActions(currentMenu.files)} onClose={closeContextMenu} />}
       {properties && (
         <Modal title="属性" actionLabel="关闭" onClose={() => setProperties(null)}>
           <dl className="file-properties">
@@ -778,5 +784,14 @@ export const FileWorkspace = memo(function FileWorkspace({
         </Modal>
       )}
     </main>
+  )
+
+  return (
+    <>
+      {workspace}
+      {/* Keep the menu viewport-relative when the workspace uses backdrop-filter or transforms. */}
+      {currentMenu && <FileContextMenu x={currentMenu.x} y={currentMenu.y}
+        actions={menuActions(currentMenu.files)} onClose={closeContextMenu} />}
+    </>
   )
 })

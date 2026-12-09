@@ -170,4 +170,15 @@ describe('FloatingTransferWindow', () => {
     expect(screen.getByText('↓ 2.00 MB/s')).toBeTruthy()
     expect(document.querySelector('.floating-transfer-ring')).toBeTruthy()
   })
+
+  it('applies classic skin by default and updates data-skin from snapshot', async () => {
+    render(<FloatingTransferWindow />)
+    await act(async () => {})
+
+    const shell = document.querySelector('.floating-transfer-shell')
+    expect(shell?.getAttribute('data-skin')).toBe('classic')
+
+    act(() => mocks.listener?.({ ...ACTIVE, skinId: 'aurora' }))
+    expect(shell?.getAttribute('data-skin')).toBe('aurora')
+  })
 })
