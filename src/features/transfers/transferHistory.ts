@@ -11,7 +11,7 @@ export function mergeSavedTransfers(
   const historyById = new Map(history.map((item) => [item.transferId, item]))
   const checkpointIds = new Set(checkpoints.map((item) => item.transferId))
   const restored: TransferItem[] = history
-    .filter((item) => !currentIds.has(item.transferId) && !checkpointIds.has(item.transferId))
+    .filter((item) => item.state !== 'cancelled' && !currentIds.has(item.transferId) && !checkpointIds.has(item.transferId))
     .map((item) => ({
       id: item.transferId,
       name: item.name,
@@ -30,7 +30,8 @@ export function mergeSavedTransfers(
       speedSamples: item.speedSamples,
       integrityStatus: item.integrityStatus,
     }))
-  const resumable: TransferItem[] = checkpoints.filter((item) => !currentIds.has(item.transferId)).map((item) => {
+  const resumable: TransferItem[] = checkpoints.filter((item) => !currentIds.has(item.transferId)
+    && historyById.get(item.transferId)?.state !== 'cancelled').map((item) => {
     const saved = historyById.get(item.transferId)
     return {
       id: item.transferId,

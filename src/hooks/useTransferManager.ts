@@ -31,6 +31,12 @@ type TransferUpdate =
   | TransferItem[]
   | ((current: TransferItem[]) => TransferItem[])
 
+interface TransferCancellation {
+  requestPending: boolean
+  progressDuringRequest: boolean
+  accepted: boolean
+}
+
 interface BatchTask {
   item: TransferItem
   run: (releaseAdmission: () => void) => Promise<unknown>
@@ -48,7 +54,7 @@ function splitDownloadCannotResume(error: unknown) {
     || isCommandErrorCode(error, 'split_file_integrity_error')
 }
 
-export function isActiveTransfer(item: TransferItem) {
+export function isActiveTransfer(item: Pick<TransferItem, 'state'>) {
   return (
     item.state === 'queued' ||
     item.state === 'running' ||
@@ -74,13 +80,24 @@ export function useTransferManager(
   // read the latest list synchronously, and every update runs exactly once
   // instead of inside a React state updater that StrictMode invokes twice.
   const transfersRef = useRef<TransferItem[]>([])
+  const cancellations = useRef(new Map<string, TransferCancellation>())
   const setTransfers = useCallback((update: TransferUpdate) => {
     const next =
       typeof update === 'function' ? update(transfersRef.current) : update
     if (next === transfersRef.current) return
     transfersRef.current = next
+    for (const id of cancellations.current.keys()) {
+      if (!next.some((item) => item.id === id && isActiveTransfer(item))) {
+        cancellations.current.delete(id)
+      }
+    }
     setTransfersState(next)
   }, [])
+  const removeTransfer = useCallback((transferId: string) => {
+    setTransfers((current) => current.some((item) => item.id === transferId)
+      ? current.filter((item) => item.id !== transferId)
+      : current)
+  }, [setTransfers])
   const [transferVisible, setTransferVisible] = useState(false)
   const [floatingCompletionVersion, setFloatingCompletionVersion] = useState(0)
   const [downloadBusy, setDownloadBusy] = useState(false)
@@ -175,6 +192,28 @@ export function useTransferManager(
     [settingsRef, showNotice],
   )
 
+  const requestCancellation = useCallback(async function request(transferId: string, cancellation: TransferCancellation) {
+    cancellation.requestPending = true
+    cancellation.progressDuringRequest = false
+    try {
+      cancellation.accepted = await koofr.cancelTransfer(transferId)
+    } catch (error) {
+      if (cancellations.current.get(transferId) === cancellation) {
+        cancellations.current.delete(transferId)
+        showNotice(commandErrorMessage(error, '无法取消这个传输任务。'))
+      }
+      return
+    } finally {
+      cancellation.requestPending = false
+    }
+    // A task may still be preparing when Rust receives the request. If it
+    // registered in the meantime, retry now. Otherwise the next progress event will retry.
+    if (!cancellation.accepted && cancellation.progressDuringRequest
+      && cancellations.current.get(transferId) === cancellation) {
+      await request(transferId, cancellation)
+    }
+  }, [showNotice])
+
   // Transfer progress event listener
   useEffect(() => {
     if (authState !== 'signedIn') return
@@ -190,7 +229,16 @@ export function useTransferManager(
           (item) => item.id === progress.transferId,
         )
         if (!known) return
+        if (progress.state === 'cancelled') {
+          removeTransfer(progress.transferId)
+          return
+        }
         setTransfers((current) => mergeTransferProgress(current, progress))
+        const cancellation = cancellations.current.get(progress.transferId)
+        if (cancellation && !cancellation.accepted && isActiveTransfer(progress)) {
+          if (cancellation.requestPending) cancellation.progressDuringRequest = true
+          else void requestCancellation(progress.transferId, cancellation)
+        }
         if (progress.state === 'completed') {
           announceCompletion(progress.transferId)
         }
@@ -204,7 +252,7 @@ export function useTransferManager(
       disposed = true
       unlisten?.()
     }
-  }, [announceCompletion, authState, setTransfers])
+  }, [announceCompletion, authState, removeTransfer, requestCancellation, setTransfers])
 
   // Restore history and checkpoints on sign in
   useEffect(() => {
@@ -288,10 +336,13 @@ export function useTransferManager(
         } : item))
         announceCompletion(handle.transferId)
       }, (error) => {
+        if (isCommandErrorCode(error, 'cancelled')) {
+          removeTransfer(handle.transferId)
+          return
+        }
         setTransfers((current) => current.map((item) => item.id === handle.transferId ? {
           ...item,
-          state: isCommandErrorCode(error, 'transfer_paused') ? 'paused'
-            : isCommandErrorCode(error, 'cancelled') ? 'cancelled' : 'failed',
+          state: isCommandErrorCode(error, 'transfer_paused') ? 'paused' : 'failed',
           recoveryKind: splitDownloadCannotResume(error) ? null : item.recoveryKind,
           finishedAt: null,
         } : item))
@@ -305,7 +356,7 @@ export function useTransferManager(
       })
       return { completion }
     },
-    [announceCompletion, setTransfers, showNotice],
+    [announceCompletion, removeTransfer, setTransfers, showNotice],
   )
 
   const replyFolderSplitOffer = useCallback(async (requestId: string, choice: FolderSplitChoice) => {
@@ -433,22 +484,21 @@ export function useTransferManager(
       if (pending) {
         pendingBatch.current.delete(transferId)
         pending.discard?.()
-        setTransfers((current) => current.map((item) => item.id === transferId
-          ? { ...item, state: 'cancelled', recoveryKind: null }
-          : item))
+        removeTransfer(transferId)
         return
       }
-      try {
-        await koofr.cancelTransfer(transferId)
-      } catch (error) {
-        showNotice(commandErrorMessage(error, '无法取消这个传输任务。'))
-      }
+      if (cancellations.current.has(transferId)
+        || !transfersRef.current.some((item) => item.id === transferId && isActiveTransfer(item))) return
+      const cancellation = { requestPending: false, progressDuringRequest: false, accepted: false }
+      cancellations.current.set(transferId, cancellation)
+      await requestCancellation(transferId, cancellation)
     },
-    [setTransfers, showNotice],
+    [removeTransfer, requestCancellation],
   )
 
   const pauseTransfer = useCallback(
     async (transferId: string) => {
+      if (cancellations.current.has(transferId)) return
       const pending = pendingBatch.current.get(transferId)
       if (pending) {
         pending.paused = true
@@ -515,6 +565,10 @@ export function useTransferManager(
         // open now rather than the one that was open when the resume started.
         if (resumed?.direction === 'upload') await refreshCurrentDirectory()
       } catch (error) {
+        if (isCommandErrorCode(error, 'cancelled')) {
+          removeTransfer(transferId)
+          return
+        }
         setTransfers((current) =>
           current.map((item) =>
             item.id === transferId
@@ -532,7 +586,7 @@ export function useTransferManager(
         showNotice(commandErrorMessage(error, '无法继续这个传输任务。'))
       }
     },
-    [announceCompletion, pumpBatch, refreshCurrentDirectory, setTransfers, showNotice],
+    [announceCompletion, pumpBatch, refreshCurrentDirectory, removeTransfer, setTransfers, showNotice],
   )
 
   const discardResumableTransfer = useCallback(
@@ -543,14 +597,15 @@ export function useTransferManager(
       }
       try {
         await koofr.discardResumableTransfer(transferId)
-        setTransfers((current) =>
-          current.filter((item) => item.id !== transferId),
-        )
       } catch (error) {
-        showNotice(commandErrorMessage(error, '无法放弃这个中断任务。'))
+        if (!isCommandErrorCode(error, 'not_found')) {
+          showNotice(commandErrorMessage(error, '无法放弃这个中断任务。'))
+          return
+        }
       }
+      removeTransfer(transferId)
     },
-    [cancelTransfer, setTransfers, showNotice],
+    [cancelTransfer, removeTransfer, showNotice],
   )
 
   const clearFinishedTransfers = useCallback(async () => {
@@ -634,16 +689,16 @@ export function useTransferManager(
           announceCompletion(transfer.transferId)
         })
         .catch((error) => {
+          if (isCommandErrorCode(error, 'cancelled')) {
+            removeTransfer(transfer.transferId)
+            return
+          }
           setTransfers((current) =>
             current.map((item) =>
               item.id === transfer.transferId
                 ? {
                     ...item,
-                    state: isCommandErrorCode(error, 'transfer_paused')
-                      ? 'paused'
-                      : isCommandErrorCode(error, 'cancelled')
-                        ? 'cancelled'
-                        : 'failed',
+                    state: isCommandErrorCode(error, 'transfer_paused') ? 'paused' : 'failed',
                     finishedAt: null,
                   }
                 : item,
@@ -659,7 +714,7 @@ export function useTransferManager(
           )
         })
     },
-    [announceCompletion, setTransfers, showNotice],
+    [announceCompletion, removeTransfer, setTransfers, showNotice],
   )
 
   const startSelectedUpload = useCallback(
@@ -719,21 +774,15 @@ export function useTransferManager(
       try {
         result = await transfer.result
       } catch (error) {
-        setTransfers((current) =>
-          current.map((item) =>
-            item.id === transfer.transferId
-              ? {
-                  ...item,
-                  state: isCommandErrorCode(error, 'transfer_paused')
-                    ? 'paused'
-                    : isCommandErrorCode(error, 'cancelled')
-                      ? 'cancelled'
-                      : 'failed',
-                }
-              : item,
-          ),
-        )
-        showNotice(commandErrorMessage(error, '上传失败，请稍后重试。'))
+        if (isCommandErrorCode(error, 'cancelled')) {
+          removeTransfer(transfer.transferId)
+        } else {
+          const state = isCommandErrorCode(error, 'transfer_paused') ? 'paused' : 'failed'
+          setTransfers((current) => current.map((item) => item.id === transfer.transferId
+            ? { ...item, state }
+            : item))
+          showNotice(commandErrorMessage(error, '上传失败，请稍后重试。'))
+        }
         if (selection.isDirectory) await refreshDirectoryIfCurrent(uploadMountId, uploadPath)
         return
       }
@@ -756,7 +805,7 @@ export function useTransferManager(
       // only if they are still looking at the folder it went into.
       await refreshDirectoryIfCurrent(uploadMountId, uploadPath)
     },
-    [announceCompletion, refreshDirectoryIfCurrent, setTransfers, showNotice],
+    [announceCompletion, refreshDirectoryIfCurrent, removeTransfer, setTransfers, showNotice],
   )
 
   const startUploadBatch = useCallback((selections: LocalFileSelection[], mountId: string, path: string) => {

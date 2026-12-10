@@ -30,3 +30,19 @@ it('keeps live progress and uses one paused row for a matching history and check
     bytesTransferred: 10, sourceMountId: 'mount', remotePath: '/saved.bin',
   })
 })
+
+it('leaves cancelled downloads out of restored history and recovery rows', () => {
+  const history: DownloadHistoryItem = {
+    transferId: 'cancelled', name: 'cancelled.bin', state: 'cancelled',
+    bytesTransferred: 25, totalBytes: 100, localKind: 'file', recoveryKind: null,
+    mountId: 'mount', remotePath: '/cancelled.bin', localPath: 'C:/Downloads/cancelled.bin',
+    startedAt: 1, finishedAt: 2, speedSamples: [], integrityStatus: 'notRequested',
+  }
+  const checkpoint: ResumableTransfer = {
+    transferId: history.transferId, name: history.name, direction: 'download',
+    bytesTransferred: 25, totalBytes: 100, recoveryKind: 'byte_resume',
+  }
+
+  expect(mergeSavedTransfers([], [history], [])).toEqual([])
+  expect(mergeSavedTransfers([], [history], [checkpoint])).toEqual([])
+})

@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
-import type { FolderSplitOffer, RemoteFile, TransferResult } from '../types/backend'
+import type { FolderSplitOffer, RemoteFile, TransferProgress, TransferResult } from '../types/backend'
 import { useTransferManager } from './useTransferManager'
 
 const service = vi.hoisted(() => ({
@@ -9,6 +9,8 @@ const service = vi.hoisted(() => ({
   listDownloadHistory: vi.fn().mockResolvedValue([]),
   onTransferProgress: vi.fn().mockResolvedValue(() => {}),
   cancelTransfer: vi.fn(),
+  resumeTransfer: vi.fn(),
+  discardResumableTransfer: vi.fn(),
   replyFolderSplitOffer: vi.fn().mockResolvedValue(true),
   getSettings: vi.fn().mockResolvedValue({ askDownloadLocation: false, downloadDirectory: 'C:/Downloads' }),
   beginDownload: vi.fn(),
@@ -50,7 +52,7 @@ it('queues every selected item while limiting dispatch and cancelling waiting it
   expect(service.beginDownload).toHaveBeenCalledTimes(32)
   const waiting = result.current.transfers.find((item) => item.name === '32.txt')!
   await act(async () => { await result.current.cancelTransfer(waiting.id) })
-  expect(result.current.transfers.find((item) => item.id === waiting.id)?.state).toBe('cancelled')
+  expect(result.current.transfers.some((item) => item.id === waiting.id)).toBe(false)
   expect(service.cancelTransfer).not.toHaveBeenCalled()
 
   const [completedId, complete] = completions.entries().next().value!
@@ -65,6 +67,81 @@ it('queues every selected item while limiting dispatch and cancelling waiting it
   rerender({ auth: 'signedOut' })
   await act(async () => { for (const resolve of completions.values()) resolve() })
   expect(service.beginDownload).toHaveBeenCalledTimes(33)
+})
+
+it.each([
+  'event first',
+  'command result only',
+  'registration after cancel response',
+  'registration before cancel response',
+])('removes a cancelled resumed download (%s)', async (order) => {
+  const transferId = 'paused-download'
+  const refresh = async () => {}
+  const showNotice = vi.fn()
+  service.listResumableTransfers.mockResolvedValueOnce([{
+    transferId, name: 'download.bin', direction: 'download',
+    bytesTransferred: 10, totalBytes: 20, recoveryKind: 'byte_resume',
+  }])
+  let emitProgress!: (progress: TransferProgress) => void
+  service.onTransferProgress.mockImplementationOnce(async (listener) => {
+    emitProgress = listener
+    return () => {}
+  })
+  let finishCancellation!: () => void
+  service.resumeTransfer.mockReturnValueOnce(new Promise((_resolve, reject) => {
+    finishCancellation = () => reject({ code: 'cancelled' })
+  }))
+  const registrationRace = order.startsWith('registration')
+  let finishInitialRequest!: (accepted: boolean) => void
+  service.cancelTransfer.mockReturnValueOnce(new Promise((resolve) => {
+    finishInitialRequest = resolve
+  }))
+  if (registrationRace) service.cancelTransfer.mockResolvedValueOnce(true)
+  const initialCalls = service.cancelTransfer.mock.calls.length
+  const { result } = renderHook(() =>
+    useTransferManager('signedIn', null, refresh, refresh, showNotice, vi.fn()),
+  )
+  await waitFor(() => expect(result.current.transfers[0]?.state).toBe('paused'))
+
+  let resume!: Promise<void>
+  act(() => { resume = result.current.resumeTransfer(transferId) })
+  expect(result.current.transfers[0]?.state).toBe('queued')
+  const progress: TransferProgress = { transferId, direction: 'download', state: 'queued', bytesTransferred: 10, totalBytes: 20 }
+  await act(async () => {
+    const cancellation = result.current.cancelTransfer(transferId)
+    await result.current.cancelTransfer(transferId)
+    if (order === 'registration before cancel response') emitProgress(progress)
+    finishInitialRequest(!registrationRace)
+    await cancellation
+    if (order === 'registration after cancel response') emitProgress(progress)
+  })
+  const expectedCalls = registrationRace ? [[transferId], [transferId]] : [[transferId]]
+  expect(service.cancelTransfer.mock.calls.slice(initialCalls)).toEqual(expectedCalls)
+  const reportsCancellation = order !== 'command result only'
+  if (reportsCancellation) act(() => { emitProgress({ ...progress, state: 'cancelled' }) })
+  expect(result.current.transfers).toHaveLength(reportsCancellation ? 0 : 1)
+  await act(async () => { finishCancellation(); await resume })
+  act(() => { emitProgress({ ...progress, state: 'running' }) })
+  expect(result.current.transfers).toEqual([])
+  expect(showNotice).not.toHaveBeenCalled()
+})
+
+it('removes a stale recovery row when the checkpoint is already gone', async () => {
+  const transferId = 'missing-checkpoint'
+  const refresh = async () => {}
+  const showNotice = vi.fn()
+  service.listResumableTransfers.mockResolvedValueOnce([{
+    transferId, name: 'download.bin', direction: 'download',
+    bytesTransferred: 10, totalBytes: 20, recoveryKind: 'byte_resume',
+  }])
+  service.discardResumableTransfer.mockRejectedValueOnce({ code: 'not_found' })
+  const { result } = renderHook(() =>
+    useTransferManager('signedIn', null, refresh, refresh, showNotice, vi.fn()),
+  )
+  await waitFor(() => expect(result.current.transfers[0]?.state).toBe('paused'))
+  await act(async () => { await result.current.discardResumableTransfer(transferId) })
+  expect(result.current.transfers).toEqual([])
+  expect(showNotice).not.toHaveBeenCalled()
 })
 
 it('queues folder split prompts and removes them after a reply or a cancelled transfer', async () => {
@@ -96,6 +173,8 @@ it('queues folder split prompts and removes them after a reply or a cancelled tr
   expect(result.current.folderSplitOffer?.folderName).toBe('Second')
   await act(async () => { completions.get('Second')?.() })
   expect(result.current.folderSplitOffer).toBeUndefined()
+  expect(result.current.transfers.map((item) => item.name)).toEqual(['First'])
+  expect(showNotice).not.toHaveBeenCalled()
   await act(async () => { completions.get('First')?.() })
 
   await act(async () => { await result.current.startDownloads([folders[0]], 'mount-1', 'C:/Downloads') })

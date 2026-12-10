@@ -1068,6 +1068,7 @@
   .storage--button
 ) {
   position: relative;
+  isolation: isolate;
   overflow: hidden;
 }
 
@@ -1081,22 +1082,33 @@
   .skin-card,
   .auth-form,
   .storage--button
-)::after {
+)::before {
   content: "";
   position: absolute;
   inset: 0;
+  z-index: -1;
   pointer-events: none;
   border-radius: inherit;
   opacity: 0;
   background: radial-gradient(
-    280px circle at var(--spot-x, 50%) var(--spot-y, 50%),
-    color-mix(in srgb, var(--accent) 14%, rgba(255, 255, 255, 0.85)),
-    transparent 68%
+    260px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    color-mix(in srgb, var(--accent) 13%, transparent) 0%,
+    color-mix(in srgb, var(--aurora-b) 7%, transparent) 38%,
+    transparent 70%
   );
   transition: opacity 220ms ease-out;
 }
 
-.app-shell[data-skin="aurora"] [data-spot="on"]::after {
+.app-shell[data-skin="aurora"] .auth-form::before {
+  background: radial-gradient(
+    300px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    color-mix(in srgb, var(--accent) 10%, transparent) 0%,
+    color-mix(in srgb, var(--aurora-b) 5%, transparent) 40%,
+    transparent 70%
+  );
+}
+
+.app-shell[data-skin="aurora"] [data-spot="on"]::before {
   opacity: 1;
 }
 
@@ -1692,7 +1704,7 @@
   .app-shell[data-skin="aurora"] .primary-button::after,
   .app-shell[data-skin="aurora"] .button--primary::after,
   .app-shell[data-skin="aurora"] .auth-submit::after,
-  .app-shell[data-skin="aurora"] [data-spot="on"]::after {
+  .app-shell[data-skin="aurora"] [data-spot="on"]::before {
     display: none;
   }
 
@@ -1748,7 +1760,7 @@
 .app-shell[data-reduce-motion="true"][data-skin="aurora"] .primary-button::after,
 .app-shell[data-reduce-motion="true"][data-skin="aurora"] .button--primary::after,
 .app-shell[data-reduce-motion="true"][data-skin="aurora"] .auth-submit::after,
-.app-shell[data-reduce-motion="true"][data-skin="aurora"] [data-spot="on"]::after {
+.app-shell[data-reduce-motion="true"][data-skin="aurora"] [data-spot="on"]::before {
   display: none;
 }
 
@@ -1828,5 +1840,9 @@
   .app-shell[data-skin="aurora"] .sidebar__scroll::-webkit-scrollbar-thumb:hover,
   .app-shell[data-skin="aurora"] .settings-nav::-webkit-scrollbar-thumb:hover {
     background-color: rgba(15, 23, 42, 0.66);
+  }
+
+  .app-shell[data-skin="aurora"] [data-spot="on"]::before {
+    display: none;
   }
 }
