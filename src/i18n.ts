@@ -2,6 +2,11 @@ import type { InterfaceLanguage } from './types/backend'
 import { catalog, patterns } from './i18nCatalog'
 
 const enUs: Record<string, string> = {
+  '搜索云端文件 (Ctrl+K)': 'Search cloud files (Ctrl+K)',
+  '总量未知': 'Total unknown',
+  '已传输': 'Transferred',
+  '收起侧边栏': 'Collapse sidebar',
+  '展开侧边栏': 'Expand sidebar',
   '我的文件': 'My files',
   '最近': 'Recent',
   '与我共享': 'Shared with me',

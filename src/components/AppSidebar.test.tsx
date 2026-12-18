@@ -34,6 +34,18 @@ describe('AppSidebar', () => {
       />,
     )
 
+    const toggle = screen.getByRole('button', { name: '收起侧边栏' })
+    const tools = screen.getByRole('button', { name: /文件工具/ })
+    await user.click(tools)
+    await user.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('button', { name: '展开侧边栏' })).toBe(toggle)
+    await user.click(screen.getByRole('button', { name: '最近的文件' }))
+    expect(onSelect).toHaveBeenCalledWith('recent')
+    await user.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(tools.getAttribute('aria-expanded')).toBe('false')
+
     expect(screen.getByLabelText('2 个同步问题')).not.toBeNull()
     expect(screen.getByLabelText('文件工具正在扫描')).not.toBeNull()
     expect(screen.getByRole('button', { name: '传输队列，3 项进行中' })).not.toBeNull()

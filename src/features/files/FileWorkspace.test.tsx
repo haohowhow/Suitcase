@@ -47,6 +47,18 @@ describe('FileWorkspace', () => {
     lastSyncedAt: null, loading: false, error: '', ...defaultCallbacks,
   }
 
+  it('keeps folder actions next to selection controls and separate from navigation', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<FileWorkspace {...workspaceProps} />)
+    await user.click(screen.getAllByRole('checkbox')[1])
+    const actions = within(container.querySelector<HTMLElement>('.workspace__heading-row')!)
+    expect(actions.getByRole('button', { name: '新建文件夹' })).toBeTruthy()
+    expect(actions.getByRole('button', { name: '选择上传方式' })).toBeTruthy()
+    expect(actions.getByRole('button', { name: '重命名' }).dataset.key).toBe('F2')
+    await user.click(actions.getByRole('button', { name: '清除选择' }))
+    expect(actions.queryByRole('button', { name: '重命名' })).toBeNull()
+  })
+
   it('pins and unpins the current folder from the toolbar and blank-area menu', async () => {
     const user = userEvent.setup()
     const onTogglePinCurrentFolder = vi.fn()

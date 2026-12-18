@@ -7796,23 +7796,62 @@ select.input {
   }
 }
 
-@media (max-width: 920px) {
-  .app-shell {
-    --sidebar-width: 60px;
-  }
+.sidebar__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 4px;
+  flex: 0 0 auto;
+}
 
-  .sidebar {
-    padding: 6px 8px 10px;
-    align-items: center;
+.sidebar__toggle {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.sidebar__toggle:hover,
+.sidebar__toggle:focus-visible {
+  background: var(--hover-subtle);
+  color: var(--action-ink);
+}
+
+/* Keep the title bar divider aligned with the navigation rail. */
+.app-shell:has(.sidebar[data-collapsed="true"]) {
+  --sidebar-width: 60px;
+}
+
+.sidebar[data-collapsed="true"] {
+  align-items: center;
+
+  .sidebar__header {
+    padding-right: 0;
+    margin-bottom: 4px;
   }
 
   .sidebar__scroll {
     width: 100%;
     align-items: center;
+    padding-right: 0;
+    scrollbar-width: none;
   }
 
   .nav-item__label,
-  .footer-link__label,
+  .footer-link__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  .sidebar__section--empty,
   .sidebar__section-label,
   .sidebar__section-toggle,
   .sidebar__favorites-empty,
@@ -7855,8 +7894,8 @@ select.input {
   .nav-item .nav-badge,
   .nav-item .nav-dot {
     position: absolute;
-    top: 3px;
-    right: 4px;
+    top: 0;
+    right: 0;
     margin-left: 0;
   }
 
@@ -7887,6 +7926,15 @@ select.input {
     width: 100%;
   }
 
+  @media (max-height: 720px) {
+    .sidebar__scroll { gap: 4px; }
+    .sidebar__nav { gap: 1px; }
+    .sidebar__section:not(.sidebar__section--first) { padding-top: 5px; }
+    .sidebar__nav .nav-item { min-height: 26px; }
+  }
+}
+
+@media (max-width: 920px) {
   .workspace__topbar--vault {
     grid-template-columns: minmax(0, 1fr) auto;
   }

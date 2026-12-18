@@ -1,0 +1,323 @@
+/* Geometry is shared across skins. Use the remaining workspace width, since
+   opening the inspector at 1281px leaves less room than a 980px window. */
+.app-shell {
+  --action-ink: color-mix(in srgb, var(--accent-dark) 80%, #102c27);
+  --selection-wash: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  --panel-radius: 12px;
+  --panel-gap: 14px;
+  --section-title: 20px;
+}
+
+.app-shell[data-density="compact"] {
+  --panel-gap: 9px;
+  --section-title: 17px;
+}
+
+.app-shell[data-skin="classic"] {
+  --text: #19282e;
+  --muted: #50616d;
+  --subtle: #63747e;
+  --sidebar: #f3f6f6;
+  --chrome-bg: var(--sidebar);
+  --surface-recessed: #f2f5f6;
+  --surface-subtle: #f6f8f9;
+  --row-hover: #f3f7f7;
+}
+
+.app-shell[data-skin="aurora"] {
+  --panel-radius: 16px;
+  --selection-wash: color-mix(in srgb, var(--accent) 13%, var(--surface));
+}
+
+.app-shell[data-skin="classic"] .nav-item--active {
+  color: var(--action-ink);
+  background: var(--selection-wash);
+  font-weight: 650;
+}
+
+.app-shell .sidebar__section-label {
+  font-weight: 600;
+  letter-spacing: .035em;
+}
+
+.app-shell .workspace {
+  container: work / inline-size;
+  flex-basis: 0;
+}
+
+.app-shell .workspace__topbar--files {
+  grid-template-columns: auto minmax(0, 1fr) minmax(155px, 32%) auto;
+}
+
+.app-shell[data-density="standard"] .workspace__topbar {
+  padding-block: 14px 10px;
+}
+
+.app-shell[data-density="standard"] .workspace__heading-row {
+  min-height: 58px;
+  padding-block: 4px 12px;
+}
+
+.app-shell .workspace__header h1,
+.app-shell .workspace__heading h1,
+.app-shell .ft-topbar__title {
+  font-size: var(--section-title);
+  letter-spacing: -.02em;
+  font-weight: 650;
+}
+
+.files-workspace .workspace__heading-row:has(.selection-toolbar) .workspace__heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.files-workspace .workspace__heading-row .top-actions {
+  margin-inline-start: auto;
+}
+
+.app-shell .selection-toolbar {
+  background: var(--selection-wash);
+  border-color: transparent;
+  box-shadow: none;
+  padding-block: 4px;
+}
+
+.app-shell .selection-toolbar > :is(strong, span) {
+  color: var(--action-ink);
+}
+
+.app-shell .selection-toolbar button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+.app-shell .selection-toolbar button:focus-visible,
+.app-shell .top-actions button:focus-visible {
+  outline: 2px solid var(--action-ink);
+  outline-offset: -2px;
+}
+
+.app-shell .toolbar-hint {
+  position: fixed;
+  z-index: 10000;
+  padding: 7px 11px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: #192e33;
+  color: white;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  max-width: calc(100vw - 12px);
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+}
+
+/* Text remains in the accessible name. Do not collapse menu items or
+   confirmation buttons which have no icon. */
+@container work (max-width: 1010px) {
+  .app-shell .selection-toolbar button:has(> svg),
+  .app-shell .top-actions > button:has(> svg):not(.icon-button),
+  .app-shell .top-actions > .menu-anchor > button:has(> svg) {
+    min-width: 34px;
+    padding-inline: 8px;
+    font-size: 0;
+    gap: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .app-shell .selection-toolbar button svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .app-shell .top-actions > .menu-anchor > button svg + svg {
+    margin-left: 4px;
+  }
+}
+
+@container work (max-width: 760px) {
+  .app-shell .workspace__topbar,
+  .app-shell .workspace__heading-row {
+    padding-inline: 12px;
+    gap: 6px;
+  }
+
+  .app-shell .workspace__topbar--vault {
+    grid-template-columns: auto minmax(100px, 1fr) minmax(100px, 25%) auto;
+  }
+
+  .app-shell .workspace__topbar--files {
+    grid-template-columns: auto minmax(0, 1fr) 36px auto;
+  }
+
+  .app-shell .workspace-search {
+    min-width: 0;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .app-shell .workspace-search :is(span, kbd) { display: none; }
+  .app-shell .breadcrumb .mount-select { min-width: 72px; max-width: 96px; }
+  .app-shell .breadcrumb__segment:has([aria-current]) { flex-shrink: .2; }
+  .app-shell .vault-card { grid-template-columns: minmax(0, 1fr); }
+  .app-shell .share-link-card__bar input { flex-basis: 100%; }
+  .app-shell .share-link-card__actions { justify-content: flex-end; flex: 1; }
+  .app-shell .sync-card__mapping { grid-template-columns: minmax(0, 1fr); }
+  .app-shell .sync-card__mapping-arrow { justify-self: center; transform: rotate(90deg); }
+  .app-shell .file-list { padding-inline: 6px; }
+  .app-shell .file-row {
+    min-width: 0;
+    grid-template-columns: 28px minmax(0, 1fr) 132px 80px 66px;
+    gap: 6px;
+    padding-inline: 6px;
+  }
+  .app-shell .file-row.collection-row {
+    grid-template-columns: 28px minmax(0, 1.5fr) minmax(0, 1fr) 122px 72px 64px;
+  }
+}
+
+.app-shell .file-row--header,
+.app-shell .vault-file-header {
+  background: var(--surface-recessed);
+  color: var(--muted);
+  border-radius: 7px;
+  border-color: transparent;
+  font-size: 12px;
+}
+
+.app-shell .file-row .checkbox:not(:disabled) { opacity: 1; }
+.app-shell .file-name strong { font-size: 13px; font-weight: 500; }
+.app-shell .file-row--selected .file-name strong { font-weight: 650; }
+.app-shell .file-row--selected:not(.file-row--header) {
+  background: var(--selection-wash);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.app-shell .file-preview-header-actions,
+.app-shell .file-preview-toolbar {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.app-shell .transfer-item__meta .transfer-item__rate {
+  margin-inline-start: auto;
+  color: var(--action-ink);
+  font-weight: 600;
+}
+.app-shell .transfer-item__meta .transfer-item__rate::before { content: none; }
+.app-shell .transfer-list {
+  padding: 8px 10px;
+  scrollbar-gutter: stable;
+}
+.app-shell .transfer-item { border-radius: var(--panel-radius); }
+.app-shell .transfer-item[aria-selected="true"] {
+  background: var(--selection-wash);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.app-shell .transfer-item__meta,
+.app-shell .transfer-detail__facts,
+.floating-transfer-shell .floating-transfer-telemetry {
+  font-variant-numeric: tabular-nums;
+}
+.app-shell .transfer-detail__facts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 12px;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+}
+.app-shell .transfer-detail__facts span { font-size: 11.5px; }
+.floating-transfer-shell:not(.floating-transfer-shell--compact) .floating-transfer-bar {
+  height: 5px;
+  border-radius: 5px;
+}
+.floating-transfer-shell .floating-transfer-value { font-weight: 650; }
+
+.app-shell :is(.places-grid--workspace, .share-link-group__list, .sync-list, .vault-list) {
+  gap: var(--panel-gap);
+}
+
+.app-shell .places-grid--workspace {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+}
+
+.app-shell :is(.place-card--workspace, .share-link-card, .sync-card, .vault-card,
+  .ft-panel, .ft-insights-card, .ft-group-card, .auth-form, .modal) {
+  border-radius: var(--panel-radius);
+}
+
+.app-shell :is(.place-card__footer, .sync-card__footer-actions, .vault-relocation) {
+  flex-wrap: wrap;
+}
+
+.app-shell .place-card__quota,
+.app-shell .ft-group-card__header {
+  padding: 10px 12px;
+  background: var(--surface-subtle);
+  border-radius: 8px;
+}
+
+.app-shell .ft-body { gap: var(--panel-gap); }
+.app-shell .ft-table__head { background: var(--surface-recessed); color: var(--muted); }
+.app-shell .ft-table { border-radius: var(--panel-radius); }
+.app-shell .ft-rename-row--problem { border-inline-start: 3px solid var(--status-error); }
+.app-shell .ft-rename-dock { box-shadow: 0 -4px 14px rgb(20 40 50 / 4%); }
+.app-shell .ft-group-card--candidate .ft-group-card__header { background: var(--status-warning-soft); }
+.app-shell .ft-insights-legend { gap: 8px 14px; }
+.app-shell .ft-dup-row__actions { flex-wrap: wrap; }
+.app-shell .ft-topbar { border-bottom: 1px solid var(--border); }
+.app-shell .ft-estimate-pill {
+  padding: 4px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.app-shell .ft-rule-row { gap: 12px; }
+.app-shell .ft-rename-rules__grid { gap: var(--panel-gap); }
+.app-shell .ft-num-cell { font-variant-numeric: tabular-nums; }
+
+.app-shell .sync-overview__metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  gap: var(--panel-gap);
+}
+.app-shell .sync-card--attention { border-inline-start: 3px solid var(--status-warning); }
+.app-shell .vault-card:has(.vault-status-pill--unlocked) {
+  border-inline-start: 3px solid var(--accent);
+}
+.app-shell .vault-key-target,
+.app-shell .vault-security-note { overflow-wrap: anywhere; }
+
+.app-shell .modal { box-shadow: 0 18px 60px #192e3324, 0 3px 12px #192e3314; }
+.app-shell .auth-form {
+  width: min(100%, 420px);
+  padding: clamp(20px, 4vh, 34px);
+  border-top: 3px solid var(--accent);
+}
+.app-shell .settings-content { padding: 20px 24px 28px; }
+.app-shell .settings-section__heading:not(.settings-section__heading--nested) {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0;
+}
+.app-shell .settings-row > label { min-width: 0; }
+.app-shell .settings-row small { font-size: 12px; }
+.app-shell .settings-theme-swatches { flex-wrap: wrap; }
+.app-shell .skin-card { grid-template-rows: auto 1fr; }
+.app-shell .skin-card__meta { grid-template-rows: auto 1fr auto; align-items: start; }
+.app-shell .settings-nav__item--selected { color: var(--action-ink); }
+.app-shell .skin-picker--compact .skin-mini__sheet { gap: 3px; }
+.app-shell .skin-picker--compact .skin-mini__rows { gap: 2px; }
+.app-shell .settings-section__heading h3 { letter-spacing: -.015em; }
+.app-shell .settings-section__heading + .settings-row { border-top: 0; }
+.app-shell .file-preview-header { border-bottom: 1px solid var(--border); }
+.app-shell .selection-toolbar button:focus-visible { background: var(--surface); }
+
+@media (prefers-contrast: more) {
+  .app-shell .file-row--header, .app-shell .selection-toolbar { border: 1px solid currentColor; }
+}
+
+.app-shell .progress-track[role="progressbar"]:not([aria-valuenow]) {
+  background: repeating-linear-gradient(120deg, var(--track-bg) 0 5px, var(--accent-soft-strong) 5px 10px);
+}

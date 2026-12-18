@@ -56,6 +56,10 @@ export function SkinPreviewPicker({ value, onChange, compact = false }: SkinPrev
                   <div className="skin-mini__sheet">
                     <div className="skin-mini__topbar">
                       <span className="skin-mini__crumb" />
+                      <span className="skin-mini__crumb" />
+                    </div>
+                    <div className="skin-mini__topbar">
+                      <span className="skin-mini__bar skin-mini__bar--md" />
                       <span className="skin-mini__cta" />
                     </div>
                     <div className="skin-mini__rows">

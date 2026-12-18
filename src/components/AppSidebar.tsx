@@ -14,13 +14,15 @@ import {
   Keyboard,
   LockKeyhole,
   LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
   PieChart,
   PinOff,
   Settings,
   Share2,
   Trash2,
 } from 'lucide-react'
-import { memo, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { useGlidingIndicator } from '../hooks/useGlidingIndicator'
 import type { FavoriteFolder } from '../types/backend'
 import type { FileToolId } from '../types/fileTools'
@@ -105,6 +107,20 @@ export const AppSidebar = memo(function AppSidebar({
   storageUsed,
   storageTotal,
 }: AppSidebarProps) {
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.('(max-width: 920px)').matches ?? false)
+  const [manualCollapse, setManualCollapse] = useState<boolean | null>(null)
+  const collapsed = manualCollapse ?? narrow
+  const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose
+  const toggleLabel = collapsed ? '展开侧边栏' : '收起侧边栏'
+
+  useEffect(() => {
+    const query = window.matchMedia?.('(max-width: 920px)')
+    if (!query) return
+    const update = () => setNarrow(query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+
   const [fileToolsOpen, setFileToolsOpen] = useState(true)
   const {
     containerRef: scrollRef,
@@ -112,7 +128,7 @@ export const AppSidebar = memo(function AppSidebar({
     remeasure: remeasureGlide,
   } = useGlidingIndicator<HTMLDivElement>(
     '.nav-item--active',
-    `${activeView}:${activeFileTool}:${activeFavoriteLocation?.mountId ?? ''}:${activeFavoriteLocation?.path ?? ''}:${favoriteFolders.length}:${fileToolsOpen}`,
+    `${collapsed}:${activeView}:${activeFileTool}:${activeFavoriteLocation?.mountId ?? ''}:${activeFavoriteLocation?.path ?? ''}:${favoriteFolders.length}:${fileToolsOpen}`,
   )
 
   const storagePercent = storageUsed !== null && storageTotal !== null && storageTotal > 0
@@ -120,11 +136,23 @@ export const AppSidebar = memo(function AppSidebar({
     : 0
 
   return (
-    <aside className="sidebar" aria-label="主导航">
+    <aside className="sidebar" data-collapsed={collapsed} aria-label="主导航">
+      <div className="sidebar__header">
+        <p className="sidebar__section-label">文件</p>
+        <button
+          className="sidebar__toggle"
+          type="button"
+          title={toggleLabel}
+          aria-label={toggleLabel}
+          aria-expanded={!collapsed}
+          onClick={() => setManualCollapse(!collapsed)}
+        >
+          <ToggleIcon size={17} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </div>
       <div ref={scrollRef} className="sidebar__scroll">
         <span ref={glidePillRef} className="nav-glide-pill" aria-hidden="true" />
         <div className="sidebar__section sidebar__section--first">
-          <p className="sidebar__section-label">文件</p>
           <nav className="sidebar__nav" aria-label="文件导航">
             {fileItems.map(({ id, label, icon: Icon, shortcut }) => (
               <button

@@ -68,14 +68,14 @@ export const skins = [
     id: 'classic',
     label: '素雅经典',
     badge: '通栏极简',
-    description: '通栏无缝分栏与温润纸墨色调，克制利落、零视觉干扰，专注高效文件管理。',
+    description: '浅灰侧栏搭配白色文件区，分隔清晰，便于浏览长列表。',
     tags: ['无缝分栏', '克制护眼', '零干扰'],
   },
   {
     id: 'aurora',
     label: '琉璃光影',
-    badge: '双悬浮磨砂岛',
-    description: '日光矿物丝绸底板托起左右双悬浮亚克力玻璃岛，搭配弹性滑动胶囊、扫光按钮与灵动微交互。',
+    badge: '磨砂分栏',
+    description: '半透明面板随主题变色，用柔和的光影和动效突出当前操作。',
     tags: ['磨砂浮岛', '丝绸光影', '灵动弹簧'],
   },
 ] as const

@@ -2003,13 +2003,13 @@
   padding: 7px 12px;
 }
 
-@media (max-width: 1024px) {
+@container work (max-width: 800px) {
   .ft-topbar--rename {
     flex-wrap: wrap;
   }
 
   .ft-usage-grid {
-    grid-template-columns: minmax(180px, 1.8fr) minmax(100px, 1fr) 88px 64px;
+    grid-template-columns: minmax(130px, 1.8fr) minmax(90px, 1fr) 88px 72px;
   }
 
   .ft-usage-grid > :nth-child(4) {
@@ -2033,7 +2033,7 @@
   }
 }
 
-@media (max-width: 720px) {
+@container work (max-width: 610px) {
   .ft-body {
     padding: 12px 14px 22px;
   }

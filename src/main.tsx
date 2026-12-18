@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './styles.css'
 import './components/keyboardShortcuts.css'
 import './skins.css'
+import './workspace-design.css'
 
 if (import.meta.env.DEV) {
   void import('react-grab')

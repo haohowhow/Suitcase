@@ -1,3 +1,4 @@
+import { ToolbarHint } from './components/ToolbarHint'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppSidebar, type NavView } from './components/AppSidebar'
 import { Modal } from './components/Modal'
@@ -1038,6 +1039,7 @@ function App() {
         <span className="aurora-silk aurora-silk--one" />
         <span className="aurora-silk aurora-silk--two" />
       </div>
+      <ToolbarHint />
       <TitleBar skinId={skinId} onSelectSkin={selectSkin} onToggleSkin={toggleSkin} />
 
       {authState === 'checking' ? (

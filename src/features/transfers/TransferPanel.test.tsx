@@ -27,6 +27,16 @@ function transferItem(overrides: Partial<TransferItem>): TransferItem {
 }
 
 describe('TransferPanel', () => {
+  it('reports indeterminate progress when the total is unknown', async () => {
+    render(<TransferPanel visible items={[transferItem({ bytesTransferred: 123 })]}
+      onClose={vi.fn()} onCancel={vi.fn()} onPause={vi.fn()} onResume={vi.fn()}
+      onDiscard={vi.fn()} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onClearFinished={vi.fn()} />)
+    await userEvent.setup().click(screen.getByRole('option'))
+    expect(screen.getByRole('progressbar').hasAttribute('aria-valuenow')).toBe(false)
+    expect(screen.getByText('总量未知')).toBeTruthy()
+    expect(screen.getByText('已传输')).toBeTruthy()
+  })
+
   it.each(['queued', 'retrying'] as const)(
     'updates the upload speed chart after a whole-file retry from %s',
     async (retryState) => {

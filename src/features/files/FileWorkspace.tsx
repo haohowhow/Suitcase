@@ -435,8 +435,9 @@ export const FileWorkspace = memo(function FileWorkspace({
     : '尚未更新'
 
   const workspace = (
-    <main className="workspace" onContextMenu={(event) => {
-      if (event.target instanceof Element && event.target.closest('.file-list, .workspace__heading-row')) {
+    <main className="workspace files-workspace" onContextMenu={(event) => {
+      if (!(event.target instanceof Element) || event.target.closest('.top-actions')) return
+      if (event.target.closest('.file-list, .workspace__heading-row')) {
         showContextMenu(event)
       }
     }}>
@@ -493,7 +494,7 @@ export const FileWorkspace = memo(function FileWorkspace({
           )}
         </nav>
         <button className="search-box workspace-search" type="button" onClick={onSearch} disabled={!onSearch}
-          aria-keyshortcuts="Control+K">
+          aria-label="搜索云端文件" title="搜索云端文件 (Ctrl+K)" aria-keyshortcuts="Control+K">
           <Search size={15} strokeWidth={1.8} /><span>搜索云端文件</span><kbd aria-hidden="true">Ctrl+K</kbd>
         </button>
         <div className="top-actions">
@@ -509,17 +510,6 @@ export const FileWorkspace = memo(function FileWorkspace({
               {isCurrentFolderPinned ? '已固定' : '固定'}
             </button>
           ) : null}
-          <UploadModeMenu disabled={!canModify} onSelect={onUpload} />
-          <button
-            className="secondary-button"
-            type="button"
-            title="新建文件夹 (Ctrl+Shift+N)"
-            disabled={!activeMountId || loading}
-            onClick={onCreateFolder}
-          >
-            <FolderPlus size={15} strokeWidth={1.8} />
-            新建文件夹
-          </button>
           <button className="icon-button icon-button--bordered" type="button" aria-label="刷新当前文件夹" title="刷新当前文件夹 (F5)" disabled={loading} onClick={onRefresh}>
             <RefreshCw className={loading ? 'icon-spin' : ''} size={15} strokeWidth={1.8} />
           </button>
@@ -535,22 +525,22 @@ export const FileWorkspace = memo(function FileWorkspace({
         {selectedFiles.length > 0 ? (
           <div className="selection-toolbar selection-toolbar--workspace" role="group" aria-label="所选文件操作">
             <strong>{selectedFiles.length}</strong><span>已选中</span>
-            <button className="selection-toolbar__clear" type="button" onClick={clearSelection} title="清除选择 (Esc)">
+            <button className="selection-toolbar__clear" type="button" onClick={clearSelection} data-key="Esc">
               <X size={14} aria-hidden="true" />清除选择
             </button>
             <i aria-hidden="true" />
             <div className="selection-toolbar__actions">
               {singleSelection && selectedSplitPackage ? (
-                <button type="button" title={RESTORE_SPLIT_LABEL}
+                <button type="button"
                   onClick={() => onDownload({ ...singleSelection, splitRestore: selectedSplitPackage })}>
                   <ArchiveRestore size={15} strokeWidth={1.8} />{RESTORE_SPLIT_LABEL}
                 </button>
               ) : null}
-              <button type="button" title="下载 (Ctrl+D)" onClick={() => downloadSelection(selectedFiles)}>
+              <button type="button" data-key="Ctrl+D" onClick={() => downloadSelection(selectedFiles)}>
                 <ArrowDownToLine size={15} strokeWidth={1.8} />下载
               </button>
               {previewableSelection && (
-                <button type="button" title="预览 (空格)" onClick={() => onPreview(previewableSelection)}>
+                <button type="button" data-key="空格" onClick={() => onPreview(previewableSelection)}>
                   <Eye size={15} strokeWidth={1.8} />预览
                 </button>
               )}
@@ -559,7 +549,7 @@ export const FileWorkspace = memo(function FileWorkspace({
                   <button type="button" onClick={() => onShare(singleSelection)}>
                     <Share2 size={15} strokeWidth={1.8} />分享
                   </button>
-                  <button type="button" title="重命名 (F2)" onClick={() => onRename(singleSelection)}>
+                  <button type="button" data-key="F2" onClick={() => onRename(singleSelection)}>
                     <Pencil size={15} strokeWidth={1.8} />重命名
                   </button>
                 </>
@@ -572,12 +562,25 @@ export const FileWorkspace = memo(function FileWorkspace({
                   <Copy size={15} strokeWidth={1.8} />复制
                 </button>
               )}
-              <button className="selection-action--danger" type="button" title="删除 (Delete)" onClick={() => onDelete(selectedFiles)}>
+              <button className="selection-action--danger" type="button" data-key="Delete" onClick={() => onDelete(selectedFiles)}>
                 <Trash2 size={15} strokeWidth={1.8} />删除
               </button>
             </div>
           </div>
         ) : null}
+        <div className="top-actions">
+          <button
+            className="secondary-button"
+            type="button"
+            data-key="Ctrl+Shift+N"
+            disabled={!activeMountId || loading}
+            onClick={onCreateFolder}
+          >
+            <FolderPlus size={15} strokeWidth={1.8} />
+            新建文件夹
+          </button>
+          <UploadModeMenu disabled={!canModify} onSelect={onUpload} />
+        </div>
       </div>
 
       <section

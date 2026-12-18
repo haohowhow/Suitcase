@@ -78,7 +78,7 @@ function percentage(item: TransferItem) {
   if (item.totalBytes && item.totalBytes > 0) {
     return Math.min(100, (item.bytesTransferred / item.totalBytes) * 100)
   }
-  return item.state === 'completed' ? 100 : 0
+  return item.state === 'completed' ? 100 : null
 }
 
 function splitProgressLabel(item: TransferItem, detail = false) {
@@ -326,8 +326,10 @@ export const TransferPanel = memo(function TransferPanel({
     || (item.state === 'failed' && item.recoveryKind === null)
   )).length
 
+  const selectedPercent = selected ? percentage(selected) : null
+
   return (
-    <aside className={`transfer-panel${visible ? '' : ' transfer-panel--hidden'}`} aria-label="传输">
+    <aside inert={!visible} className={`transfer-panel${visible ? '' : ' transfer-panel--hidden'}`} aria-label="传输">
       <div className="transfer-panel__header">
         <div>
           <h2>传输</h2>
@@ -395,12 +397,16 @@ export const TransferPanel = memo(function TransferPanel({
                   <span className={`transfer-item__state transfer-item__state--${item.state}`}>{stateLabels[item.state]}</span>
                   {splitProgressLabel(item) ? <span>{splitProgressLabel(item)}</span> : null}
                   <span>{formatBytes(item.totalBytes ?? item.bytesTransferred)}</span>
+                  {item.state === 'running' && !item.splitProgress?.postProcessing && item.speedSamples.length > 1 ? (
+                    <span className="transfer-item__rate">{formatRate(currentBytesPerSecond(item))}/s</span>
+                  ) : null}
                 </div>
                 {item.state === 'running' && item.splitProgress?.postProcessing ? (
                   <PostProcessingProgress item={item} />
                 ) : active || item.state === 'paused' ? (
-                  <div className="progress-track" aria-label={`${Math.round(percent)}%`}>
-                    <span style={{ width: `${percent}%` }} />
+                  <div className="progress-track" role="progressbar" aria-label={stateLabels[item.state]}
+                    aria-valuenow={percent === null ? undefined : Math.round(percent)}>
+                    {percent !== null && <span style={{ width: `${percent}%` }} />}
                   </div>
                 ) : null}
               </div>
@@ -468,7 +474,7 @@ export const TransferPanel = memo(function TransferPanel({
               <strong translate="no" title={selected.name}>{selected.name}</strong>
               <span>{stateLabels[selected.state]}</span>
             </div>
-            <span>{Math.round(percentage(selected))}%</span>
+            <span>{selectedPercent === null ? '总量未知' : `${Math.round(selectedPercent)}%`}</span>
           </div>
 
           <dl className="transfer-detail__paths">
@@ -493,7 +499,7 @@ export const TransferPanel = memo(function TransferPanel({
           <div className="transfer-detail__facts">
             <div><span>开始时间</span><strong>{formatDate(selected.startedAt)}</strong></div>
             <div><span>完成时间</span><strong>{formatDate(selected.finishedAt)}</strong></div>
-            <div><span>文件大小</span><strong>{formatBytes(selected.totalBytes ?? selected.bytesTransferred)}</strong></div>
+            <div><span>{selected.totalBytes == null ? '已传输' : '文件大小'}</span><strong>{formatBytes(selected.totalBytes ?? selected.bytesTransferred)}</strong></div>
             {splitProgressLabel(selected, true) ? (
               <div><span>分卷进度</span><strong>{splitProgressLabel(selected, true)}</strong></div>
             ) : null}

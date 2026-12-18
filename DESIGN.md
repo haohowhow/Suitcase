@@ -106,15 +106,24 @@ All spacing derives from a 4px base.
 | `--space-6` | `24px` | Large component padding |
 | `--space-8` | `32px` | Major group separation |
 
+### Workspace layout
+
+The shared geometry in `src/workspace-design.css` loads after the two skin definitions. Use the available workspace width, including any space taken by the transfer inspector, for toolbar and file tool breakpoints. Keep selection, focus and button order stable across skins.
+
+- Files use a navigation row above a command row. New folder and upload remain on the right. The selection toolbar takes the place of the visible directory heading. Keep the accessible heading, selection count and checkboxes available.
+- At workspace widths up to 1010px, action groups retain the text in each accessible name and display the icons. Keep menu choices and confirmations labelled. At 760px or less the search button also collapses. Show the action on hover and keyboard focus. Keep the tooltip inside the viewport, above the scrolling content.
+- File tools use 800px and 610px workspace breakpoints. Keep the action column reachable with the queue open. Test both skins at 980×640, 1280×720, 1281×720 and a wider desktop size, with standard and compact density. Exercise English labels, long paths and reduced motion.
+- Use `--action-ink` for accent text, `--selection-wash` for selected surfaces and `--panel-radius`, `--panel-gap` and `--section-title` for shared geometry. Keep file type colors independent of the chosen accent.
+
 ### Grid
 
-- Desktop shell target: 1280×720 with a 980×640 minimum native window; `36px` caption bar and `220px` navigation pane frame an inset `--surface` workspace sheet (`12px` top-left radius).
+- Desktop shell target: 1280×720 with a 980×640 minimum native window; `36px` classic caption bar and `226px` navigation pane frame an inset `--surface` workspace sheet (`12px` top-left radius).
 - Sign-in view: centered `400px` tactile card (`14px` radius) on a subtly top-lit `--chrome-bg` canvas rather than a multi-column web marketing split.
 - Transfer panel: `392px` desktop inspector rail, overlaying content at narrower desktop widths (`<= 1280px`); toggled from a dedicated sidebar `传输队列` utility entry with an active-count badge so controls never float over list rows.
 - Primary features (`我的文件`, `最近的文件`, `共享` with `共享项目` / `分享链接` tabs, `回收站`, `同步`, `私人保险箱`, `存储位置`) render directly on the inset `--surface` workspace sheet; modals are reserved for focused creation/confirmation flows and Settings.
-- The sidebar `收藏夹` section lists pinned cloud folders below the primary file navigation. Folder rows reuse the neutral selected-nav treatment, expose a hover/focus unpin button, and collapse to icon-only entries at the narrow breakpoint. The file toolbar pins/unpins the current directory, while folder context menus pin that directory. Favorites contain only mount ID, validated remote path, and the display name at pin time; they are account-isolated and do not imply background synchronization.
+- The sidebar `收藏夹` section lists pinned cloud folders below the primary file navigation. Folder rows reuse the neutral selected-nav treatment, expose a hover/focus unpin button, and collapse to icon-only entries at the narrow breakpoint. The sidebar header toggle switches between full navigation and a 60px icon rail. A manual choice takes priority over the 920px breakpoint while the sidebar is mounted. The file toolbar pins/unpins the current directory, while folder context menus pin that directory. Favorites contain only mount ID, validated remote path, and the display name at pin time; they are account-isolated and do not imply background synchronization.
 - Modal widths: `440px` standard, `656px` wide, and `996px` extra-wide (`12px` radius), constrained to the viewport with a fixed header, scrollable body, and bordered `--surface-subtle` footer bar. Settings use a fixed `900×640` dialog (clamped to the viewport) so switching tabs never resizes it; only the page area scrolls.
-- Controls: toolbar buttons, selects, recessed address bar, and search inputs are `34px` high (`36px` in standalone forms) with `7px–8px` radii; file rows are `42px` (`34px` in compact density) with `8px` hover/selection pills beneath a sticky `32px` header; workspace headings use `18px` semibold typography.
+- Controls: toolbar buttons, selects, recessed address bar, and search inputs are `34px` high (`36px` in standalone forms) with `7px–8px` radii; file rows are `42px` (`34px` in compact density) with `8px` hover/selection pills beneath a sticky `32px` header; workspace headings use `20px` semibold typography (`17px` compact).
 - Responsive checkpoints: 1280px, 920px, and 650px; forms and setting choices collapse to one column at the compact breakpoint.
 
 ### Rules
@@ -128,7 +137,7 @@ All spacing derives from a 4px base.
 
 ### Lists and navigation
 
-- Selected sidebar, settings-nav and theme items use a neutral tint plus a 3px accent marker inside the item; accent color is not used as the row fill.
+- Selected navigation and file rows use a soft tint and a stronger marker. Preserve readable contrast across all accents.
 - File-list columns have fixed tracks for date, size and row actions, so rows with different action buttons stay aligned.
 - Selection actions appear in the heading row only while something is selected; there is no empty placeholder bar.
 
@@ -165,7 +174,7 @@ All spacing derives from a 4px base.
 
 ### Transfer panel
 
-- **Structure**: upload-mode menu, header, status tabs, transfer list, per-item controls, footer.
+- **Structure**: header, search, completed-task cleanup, transfer list, per-item controls and a scrollable inspector. Show current speed when samples are available. Use a striped indeterminate bar without a numeric value for unknown totals.
 - **Upload modes**: ordinary upload remains a normal Koofr file; resumable large-file upload creates a user-named folder with a configurable part size, ordered raw binary parts, a bilingual command reference, built-in Windows/POSIX restore scripts, and an open checksum manifest. The menu must state this interoperability tradeoff before selection.
 - **States**: open, hidden, empty, running, completed, failed, cancelled.
 - **Accessibility**: live transfer values remain textual; action buttons have explicit labels.
